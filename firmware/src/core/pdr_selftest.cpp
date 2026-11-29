@@ -102,7 +102,7 @@ static bool runOne(LogFn log, int idx) {
 
   // ---------- 2) 복귀 시작: 지나온 노드 순서를 역순으로 ----------
   s_rec.commitNode(x, y, true);
-  ReturnGuide::Status st = s_guide.begin(&s_graph, s_rec);
+  ReturnGuide::Status st = s_guide.begin(&s_graph, s_rec, h);
   {
     char buf[160];
     int n = snprintf(buf, sizeof(buf), "RETURN,retrace=");

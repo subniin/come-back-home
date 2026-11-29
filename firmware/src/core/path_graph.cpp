@@ -7,7 +7,7 @@ namespace chh {
 // ============================ PathGraph ============================
 int PathGraph::addNode(float x, float y) {
   if (nN_ >= cfg::MAX_NODES) return -1;
-  nodes_[nN_] = {x, y};
+  nodes_[nN_] = {x, y, false};
   return nN_++;
 }
 
@@ -51,7 +51,8 @@ bool PathGraph::blockEdge(int a, int b) {
 
 void PathGraph::moveNode(int i, float x, float y) {
   if (i < 0 || i >= nN_) return;
-  nodes_[i] = {x, y};
+  nodes_[i].x = x;
+  nodes_[i].y = y;
   for (int k = 0; k < nE_; k++) {
     GEdge& e = edges_[k];
     if (e.a == i || e.b == i)
@@ -110,11 +111,13 @@ int PathRecorder::commitNode(float x, float y, bool atTurn) {
     // 직선 구간 자동 노드 바로 뒤에서 꺾였으면, 그 노드를 실제 모퉁이 위치로 옮김
     // (안 옮기면 모퉁이가 최대 MERGE_RADIUS만큼 앞당겨져 저장됨)
     if (atTurn && !curIsTurn_) { g_->moveNode(cur_, x, y); curIsTurn_ = true; }
+    if (atTurn) g_->setCorner(cur_);
     return cur_;
   }
   if (near >= 0) {  // 예전에 지나간 지점 → 기존 노드 재사용 (루프/되돌아옴)
     g_->addEdge(cur_, near);
     cur_ = near;
+    if (atTurn) g_->setCorner(cur_);
     curIsTurn_ = true;
     pushTrail(cur_);  // 재방문도 지나온 순서에 그대로 기록
     return cur_;
@@ -124,6 +127,7 @@ int PathRecorder::commitNode(float x, float y, bool atTurn) {
   if (!g_->addEdge(cur_, n)) full_ = true;
   cur_ = n;
   curIsTurn_ = atTurn;
+  if (atTurn) g_->setCorner(n);
   pushTrail(cur_);
   return n;
 }

@@ -1,10 +1,13 @@
 #include "return_guide.h"
+#include <math.h>
 #include "geo.h"
 
 namespace chh {
 
-ReturnGuide::Status ReturnGuide::begin(PathGraph* g, const PathRecorder& rec) {
+ReturnGuide::Status ReturnGuide::begin(PathGraph* g, const PathRecorder& rec, float headingDeg) {
   g_ = g;
+  segHead_ = wrap360(headingDeg);
+  pending_ = 0;
   sector_ = 255;
   idx_ = 0;
   len_ = 0;
@@ -48,6 +51,49 @@ ReturnGuide::BlockResult ReturnGuide::onBlocked() {
   sector_ = 255;
   status_ = Status::NO_ROUTE;  // 되짚을 길이 막히면 다른 길은 찾지 않음
   return BlockResult::NO_ROUTE;
+}
+
+bool ReturnGuide::cornerSnap(float xPrev, float yPrev, float heading, float& dx, float& dy, int& snappedNode) {
+  if (status_ != Status::GUIDING) return false;
+
+  // 1) 실제로 꺾었는지 판단 (기록할 때와 같은 방식)
+  float d = wrap180(heading - segHead_);
+  if (fabsf(d) <= cfg::TURN_DEG) {
+    pending_ = 0;
+    segHead_ = wrap360(segHead_ + cfg::SEG_HEADING_ALPHA * d);
+    return false;
+  }
+  if (pending_ == 0) { turnX_ = xPrev; turnY_ = yPrev; }  // 꺾이기 시작한 지점
+  if (++pending_ < cfg::TURN_CONFIRM_STEPS) return false;
+  pending_ = 0;
+  segHead_ = heading;
+
+  // 2) 지금 되짚는 구간 앞뒤의 모퉁이 중 꺾은 지점과 가깝고, 꺾은 뒤 방향이 기록된 다음 구간과 맞는 것
+  int best = -1;
+  float bestD = cfg::CORNER_SNAP_RADIUS_M;
+  int lo = idx_ - 2 < 0 ? 0 : idx_ - 2;
+  int hi = idx_ + 1 > len_ - 2 ? len_ - 2 : idx_ + 1;  // 다음 구간이 있어야 방향 비교 가능
+  for (int k = lo; k <= hi; k++) {
+    const GNode& n = g_->node(route_[k]);
+    if (!n.corner) continue;
+    float dist = dist2d(turnX_, turnY_, n.x, n.y);
+    if (dist > bestD) continue;
+    const GNode& nx = g_->node(route_[k + 1]);
+    float legDir = planarBearing(nx.x - n.x, nx.y - n.y);
+    if (fabsf(wrap180(heading - legDir)) > cfg::CORNER_SNAP_ANGLE_DEG) continue;
+    best = k;
+    bestD = dist;
+  }
+  if (best < 0) return false;
+
+  // 3) 꺾은 지점 = 그 모퉁이로 보고 위치 전체를 평행이동, 그 모퉁이까지는 통과 처리
+  const GNode& c = g_->node(route_[best]);
+  dx = c.x - turnX_;
+  dy = c.y - turnY_;
+  snappedNode = route_[best];
+  if (best + 1 > idx_) { idx_ = best + 1; lastPassed_ = route_[best]; }
+  sector_ = 255;
+  return true;
 }
 
 float ReturnGuide::remainingM(float x, float y) const {

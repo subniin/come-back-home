@@ -58,7 +58,18 @@ void Controller::onStep(float h, uint32_t now) {
     if (rec_.full()) logf("WARN,graph full - 노드/간선 한도 초과");
   }
   if (track_) logf("STEP,%lu,%.2f,%.2f,%.1f", (unsigned long)now, x_, y_, heading_);
-  if (phase_ == Phase::RETURNING) updateGuidance(now);
+  if (phase_ == Phase::RETURNING) {
+    // 누적 오차 보정: 실제로 꺾은 지점이 기록된 모퉁이 근처면 위치를 그 모퉁이 기준으로 맞춤
+    float dx = 0, dy = 0;
+    int node = -1;
+    if (guide_.cornerSnap(px, py, heading_, dx, dy, node) && snapOn_) {
+      x_ += dx;
+      y_ += dy;
+      snapCount_++;
+      logf("SNAP,node=%d,shift=(%.2f,%.2f),%.2fm", node, dx, dy, sqrtf(dx * dx + dy * dy));
+    }
+    updateGuidance(now);
+  }
 }
 
 // =============================== 미션 ===============================
@@ -77,7 +88,8 @@ void Controller::startReturn(uint32_t now) {
   if (phase_ != Phase::RECORDING) { logf("ERR,RECORDING 상태에서만 복귀 시작 가능"); return; }
   rec_.commitNode(x_, y_, true);  // 현재 위치를 마지막 노드로 확정
   phase_ = Phase::RETURNING;
-  ReturnGuide::Status st = guide_.begin(&graph_, rec_);  // 지나온 노드 순서를 역순으로
+  snapCount_ = 0;
+  ReturnGuide::Status st = guide_.begin(&graph_, rec_, heading_);  // 지나온 노드 순서를 역순으로
   logf("PHASE,RETURNING,retrace=%d nodes,dist=%.1fm", guide_.routeLen(), guide_.remainingM(x_, y_));
   if (st == ReturnGuide::Status::NO_ROUTE) { finish(Phase::NO_ROUTE); return; }
   updateGuidance(now);
@@ -173,6 +185,7 @@ void Controller::onCommand(const char* line, uint32_t now) {
     logf("STATUS | DUMP | TRACK ON/OFF");
     logf("SELFTEST [1-%d] | SELFTEST NOISE deg   (PDR 백트래킹 알고리즘 자가 테스트)", pdrSelfTestCount());
     logf("DIR 0-7 | OFF   (모터 배선 시험: 지정한 방향 모터 진동 / 전체 끄기)");
+    logf("SNAP ON/OFF   (복귀 중 모퉁이 자동 맞춤 = 누적 오차 보정)");
   }
   // ---- 미션 ----
   else if (eq(c, "START"))  startMission();
@@ -212,6 +225,7 @@ void Controller::onCommand(const char* line, uint32_t now) {
     }
   }
   // ---- 로그 ----
+  else if (eq(c, "SNAP") && n >= 2) { snapOn_ = eq(tok[1], "ON"); logf("SNAP,%s", snapOn_ ? "ON" : "OFF"); }
   else if (eq(c, "STATUS")) status();
   else if (eq(c, "DUMP"))   dump();
   else if (eq(c, "TRACK") && n >= 2) { track_ = eq(tok[1], "ON"); logf("TRACK,%s", track_ ? "ON" : "OFF"); }

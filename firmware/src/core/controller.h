@@ -37,6 +37,7 @@ class Controller {
   // ---- 상태 조회 ----
   Phase    phase() const { return phase_; }
   EnvMode  envMode() const { return env_; }
+  int      snapCount() const { return snapCount_; }
   uint8_t  guideDir() const { return guideDir_; }       // 255 = 안내 없음
   float    x() const { return x_; }
   float    y() const { return y_; }
@@ -70,7 +71,9 @@ class Controller {
   uint8_t guideDir_ = 255;
   uint32_t lastGuideMs_ = 0;
   bool track_ = false;
-  bool motorTest_ = false;  // DIR 시험 중: 복귀 안내가 진동을 덮어쓰지 않도록 잠시 멈춤 (OFF로 해제)
+  bool motorTest_ = false;
+  bool snapOn_ = true;      // 모퉁이 자동 맞춤(누적 오차 보정) 켜기/끄기 — SNAP ON/OFF
+  int  snapCount_ = 0;  // DIR 시험 중: 복귀 안내가 진동을 덮어쓰지 않도록 잠시 멈춤 (OFF로 해제)
 };
 
 }  // namespace chh

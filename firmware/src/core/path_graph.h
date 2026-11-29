@@ -9,7 +9,7 @@
 
 namespace chh {
 
-struct GNode { float x, y; };
+struct GNode { float x, y; bool corner; };  // corner: 실제로 꺾은 지점(모퉁이·막다른 끝)
 struct GEdge { uint8_t a, b; float len; bool blocked; };
 
 class PathGraph {
@@ -23,6 +23,7 @@ class PathGraph {
   bool blockEdge(int a, int b);
   void moveNode(int i, float x, float y);              // 위치 수정 + 연결 간선 길이 재계산
   void unblockAll();
+  void setCorner(int i) { if (i >= 0 && i < nN_) nodes_[i].corner = true; }
 
   int nodeCount() const { return nN_; }
   int edgeCount() const { return nE_; }

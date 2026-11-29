@@ -21,6 +21,11 @@ constexpr float SEG_HEADING_ALPHA   = 0.2f;  // 직진 구간 기준 헤딩 갱�
 constexpr float MAX_SEGMENT_M       = 8.0f;  // 직선이라도 이 거리마다 노드 생성
 constexpr float MERGE_RADIUS_M      = 1.5f;  // 기존 노드와 이 거리 이내면 같은 지점으로 병합(루프 인식)
 
+// ---------------- 누적 오차 보정 (모퉁이 자동 맞춤) ----------------
+// 복귀 중 실제로 꺾은 지점이 기록된 모퉁이 근처면, 현재 위치를 그 모퉁이 기준으로 다시 맞춘다
+constexpr float CORNER_SNAP_RADIUS_M  = 3.0f;   // 꺾은 지점과 모퉁이 노드가 이 거리 이내여야 맞춤
+constexpr float CORNER_SNAP_ANGLE_DEG = 45.0f;  // 꺾은 뒤 방향이 기록된 다음 구간 방향과 이 각도 이내여야 맞춤
+
 // 걸음 검출 (가속도 크기, g 단위) - 센서 담당과 함께 튜닝
 constexpr float    STEP_HI_G        = 1.12f;
 constexpr float    STEP_LO_G        = 1.00f;
