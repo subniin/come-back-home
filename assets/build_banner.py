@@ -3,7 +3,7 @@
 Same mechanism as the profile banner (subniin/subniin assets/build.py):
 480 dots, one 6s slot = one full turn, shape forms in the first 20%,
 holds until 78%, dissolves in the last 22%, faces front mid-slot.
-The model is the profile's house() line model.
+The model is a haptic belt: strap rings, 8 motor discs, front control box.
 """
 
 import math
@@ -13,7 +13,7 @@ from pathlib import Path
 N = 480
 SLOT = 6
 STEPS = 20
-PITCH, SCALE, COLOR = 12, 118, "#e8871e"
+PITCH, SCALE, COLOR = 18, 118, "#e8871e"
 CX, CY = 965, 182
 
 
@@ -39,13 +39,29 @@ def extrude(points, d):
     return [flat(points, d), flat(points, -d)] + [[(x, y, d), (x, y, -d)] for x, y in points]
 
 
-def house():
-    body = [(-.75, -.9), (.75, -.9), (.75, .15), (-.75, .15)]
-    out = extrude(body, .55)
-    for z in (.68, -.68):
-        out.append([(-1, .1, z), (0, 1, z), (1, .1, z)])
-    out += [[(x, y, -.68), (x, y, .68)] for x, y in ((-1, .1), (0, 1), (1, .1), (-.5, .55), (.5, .55))]
-    out += [flat([(-.2, -.9), (-.2, -.25), (.2, -.25), (.2, -.9)], .55, False), ring(0, .4, .55, .17)]
+def belt():
+    out = []
+    # Strap: two elliptical rings (top/bottom edges) + verticals
+    for y in (-.28, .28):
+        out.append([(1.35 * math.cos(a), y, .95 * math.sin(a))
+                    for a in [2 * math.pi * i / 64 for i in range(65)]])
+    for i in range(16):
+        a = 2 * math.pi * i / 16
+        x, z = 1.35 * math.cos(a), .95 * math.sin(a)
+        out.append([(x, -.28, z), (x, .28, z)])
+    # 8 vibration motors around the waist, discs facing outward
+    for k in range(8):
+        a = 2 * math.pi * k / 8 + math.pi / 2
+        cx, cz = 1.38 * math.cos(a), .98 * math.sin(a)
+        # disc in the tangent plane
+        tx, tz = -math.sin(a), math.cos(a)
+        for r in (.17, .09):
+            out.append([(cx + r * math.cos(t) * tx, r * math.sin(t), cz + r * math.cos(t) * tz)
+                        for t in [2 * math.pi * i / 24 for i in range(25)]])
+    # Control box at the front
+    out += extrude([(-.3, -.34), (.3, -.34), (.3, .34), (-.3, .34)], .12)
+    out = [[(x, y, z + 1.0) if abs(x) <= .3 and abs(y) <= .34 and abs(z) <= .12 else (x, y, z)
+            for x, y, z in line] for line in out]
     return out
 
 
@@ -86,7 +102,7 @@ while len(CLOUD) < N:
     p = [rnd.uniform(-1, 1) for _ in range(3)]
     if sum(v * v for v in p) <= 1:
         CLOUD.append((p[0] * 1.75, p[1] * 1.35, p[2] * 1.2))
-MODEL = sample(house(), N)
+MODEL = sample(belt(), N)
 rnd.shuffle(MODEL)
 
 
