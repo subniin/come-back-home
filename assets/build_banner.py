@@ -13,7 +13,7 @@ from pathlib import Path
 N = 480
 SLOT = 6
 STEPS = 20
-PITCH, SCALE, COLOR = 18, 118, "#e8871e"
+PITCH, SCALE, COLOR = 20, 132, "#e8871e"
 CX, CY = 965, 182
 
 
@@ -42,26 +42,26 @@ def extrude(points, d):
 def belt():
     out = []
     # Strap: two elliptical rings (top/bottom edges) + verticals
-    for y in (-.28, .28):
-        out.append([(1.35 * math.cos(a), y, .95 * math.sin(a))
+    for y in (-.4, .4):
+        out.append([(1.3 * math.cos(a), y, .92 * math.sin(a))
                     for a in [2 * math.pi * i / 64 for i in range(65)]])
     for i in range(16):
         a = 2 * math.pi * i / 16
-        x, z = 1.35 * math.cos(a), .95 * math.sin(a)
-        out.append([(x, -.28, z), (x, .28, z)])
+        x, z = 1.3 * math.cos(a), .92 * math.sin(a)
+        out.append([(x, -.4, z), (x, .4, z)])
     # 8 vibration motors around the waist, discs facing outward
     for k in range(8):
         a = 2 * math.pi * k / 8 + math.pi / 2
-        cx, cz = 1.38 * math.cos(a), .98 * math.sin(a)
-        # disc in the tangent plane
+        cx, cz = 1.33 * math.cos(a), .95 * math.sin(a)
         tx, tz = -math.sin(a), math.cos(a)
-        for r in (.17, .09):
+        for r in (.2, .1):
             out.append([(cx + r * math.cos(t) * tx, r * math.sin(t), cz + r * math.cos(t) * tz)
                         for t in [2 * math.pi * i / 24 for i in range(25)]])
-    # Control box at the front
-    out += extrude([(-.3, -.34), (.3, -.34), (.3, .34), (-.3, .34)], .12)
-    out = [[(x, y, z + 1.0) if abs(x) <= .3 and abs(y) <= .34 and abs(z) <= .12 else (x, y, z)
-            for x, y, z in line] for line in out]
+    # Control box at the front (z = +0.92 side)
+    for z in (.92, 1.08):
+        out.append(flat([(-.32, -.42), (.32, -.42), (.32, .42), (-.32, .42)], z))
+    for x, y in ((-.32, -.42), (.32, -.42), (.32, .42), (-.32, .42)):
+        out.append([(x, y, .92), (x, y, 1.08)])
     return out
 
 
