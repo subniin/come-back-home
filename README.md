@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
-  <img src="assets/banner-light.svg" width="100%" alt="Dots forming a haptic belt with eight vibration motors">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg?v=3">
+  <img src="assets/banner-light.svg?v=3" width="100%" alt="Dots forming a haptic belt with eight vibration motors">
 </picture>
 
 **구조대원 허리 8채널 햅틱 복귀 안내 시스템 — 들어간 길을 기록하고, 진동으로 되돌려 보낸다**
