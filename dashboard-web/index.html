@@ -2,102 +2,151 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Come Back Home 발표 대시보드</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a0e13">
+  <title>Come Back Home · 진동 벨트 실시간 화면</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <div id="sourceBadge" class="badge off" aria-live="polite">
-    <strong id="badgeLabel">연결 안 됨</strong>
-    <span id="badgeNote">실시간 연결 아님</span>
-  </div>
-
+  <div class="head">
   <header class="top">
-    <div>
+    <div class="brand">
       <h1>Come Back Home</h1>
-      <p class="limit">벨트 보고(GPIO 출력). 실제 진동은 별도 확인. HAP는 물리 진동의 증거가 아닙니다.</p>
+      <p>허리 진동 벨트 · 실시간 보고 화면</p>
     </div>
+
+    <!-- 출처 표시: 항상 보이며 끌 수 없다. 색뿐 아니라 글자와 모양으로도 구분한다. -->
+    <div id="sourceBadge" class="badge off" role="status" aria-live="polite">
+      <span class="badge-mark" aria-hidden="true"></span>
+      <span class="badge-text">
+        <strong id="badgeLabel">연결 안 됨</strong>
+        <span id="badgeNote">실시간 연결 아님</span>
+      </span>
+    </div>
+
     <div class="top-actions">
-      <button type="button" id="btnConnect">연결</button>
-      <button type="button" id="btnDisconnect">해제</button>
-      <button type="button" id="btnSim">SIM 시작</button>
-      <button type="button" id="btnPresent">큰 화면</button>
+      <button type="button" id="btnConnect" class="btn primary">벨트 연결</button>
+      <button type="button" id="btnDisconnect" class="btn">연결 끊기</button>
+      <button type="button" id="btnSim" class="btn">시뮬레이션</button>
+      <button type="button" id="btnPresent" class="btn" aria-pressed="false">큰 화면</button>
     </div>
   </header>
 
-  <section class="status-row">
-    <div class="chip" id="connChip">연결 안 됨</div>
-    <div class="chip" id="freshChip">보고 없음</div>
-    <div class="chip" id="rttChip">RTT 없음</div>
-    <div class="chip" id="phaseChip">대기 · IDLE</div>
-  </section>
+  <p id="warnBanner" class="warn hidden" role="alert"></p>
+  </div>
 
-  <p id="warnBanner" class="warn hidden"></p>
-
-  <main class="grid">
-    <section class="card belt-card">
-      <h2>3D 벨트 <span class="sub">몸 기준 · 0=앞 · 시계방향</span></h2>
-      <canvas id="beltCanvas" width="640" height="480"></canvas>
-      <p id="litNow" class="lit-now">켜짐: 없음</p>
-      <ol id="motorList" class="motor-list"></ol>
-      <p id="estLabel" class="est">추정 라벨: 보고 없음</p>
+  <main class="layout">
+    <section class="stage" aria-label="3D 벨트">
+      <div class="stage-view">
+        <canvas id="beltCanvas" aria-label="3D 벨트. 켜진 모터는 빨갛게 표시됩니다"></canvas>
+        <div id="labelLayer" class="label-layer" aria-hidden="true"></div>
+        <p id="modelError" class="model-error hidden" role="alert"></p>
+        <div class="stage-tools">
+          <span class="drag-hint">끌어서 돌려 보기</span>
+          <button type="button" id="btnResetView" class="btn small" disabled>원위치</button>
+        </div>
+      </div>
+      <ol id="motorList" class="motor-list" aria-label="모터 8개 상태"></ol>
+      <p class="truth">빨간색은 <b>벨트가 보고한 출력 신호</b>입니다. 실제로 진동하는지는 벨트를 만져 따로 확인하세요.</p>
     </section>
 
-    <section class="card">
-      <h2>최근 5초 타임라인</h2>
-      <canvas id="timeline" width="640" height="220"></canvas>
-      <h2>경로 지도 <span class="sub">위쪽 +y(북). 화살표는 몸 기준</span></h2>
-      <canvas id="pathCanvas" width="640" height="280"></canvas>
-      <p id="guideMeta">경유점 · 남은 거리 없음</p>
-    </section>
+    <aside class="side">
+      <section class="now" aria-labelledby="nowTitle">
+        <p id="nowTitle" class="now-title">대기 중</p>
+        <p id="nowSub" class="now-sub">진동 없음</p>
+        <ol id="phaseSteps" class="steps" aria-label="진행 단계">
+          <li data-p="IDLE">대기</li>
+          <li data-p="RECORDING">기록</li>
+          <li data-p="RETURNING">복귀</li>
+          <li data-p="ARRIVED">도착</li>
+        </ol>
+        <p id="phaseNote" class="phase-note"></p>
+      </section>
+
+      <section class="link" aria-label="연결과 지연">
+        <dl>
+          <div><dt>연결</dt><dd id="connChip">연결 안 됨</dd></div>
+          <div><dt>마지막 보고</dt><dd id="freshChip">보고 없음</dd></div>
+          <div><dt>명령 → 보고</dt><dd id="rttChip">측정 전</dd></div>
+        </dl>
+      </section>
+
+      <section class="viz">
+        <h2>최근 5초</h2>
+        <div class="canvas-wrap">
+          <canvas id="timeline"></canvas>
+          <p id="timelineEmpty" class="empty">벨트 보고가 들어오면 모터별 진동이 여기에 그려집니다.</p>
+        </div>
+      </section>
+
+      <section class="viz">
+        <h2>지나온 경로 <span class="sub">위쪽이 북쪽</span></h2>
+        <div class="canvas-wrap">
+          <canvas id="pathCanvas"></canvas>
+          <p id="pathEmpty" class="empty">경로 기록을 시작하면 걸음이 선으로 그려집니다.</p>
+        </div>
+        <p id="guideMeta" class="guide-meta"></p>
+      </section>
+    </aside>
   </main>
 
-  <section class="card controls">
-    <h2>시연 제어</h2>
-    <div class="btn-row">
-      <button type="button" data-cmd="START">시작 START</button>
-      <button type="button" data-cmd="RETURN">복귀 RETURN</button>
-      <button type="button" data-cmd="CANCEL">취소 CANCEL</button>
-      <button type="button" data-cmd="BLOCK">차단 BLOCK</button>
+  <nav class="dock" aria-label="시연 조작">
+    <div class="dock-main">
+      <button type="button" class="btn big primary" data-cmd="START">시작</button>
+      <button type="button" class="btn big" data-cmd="RETURN">복귀</button>
+      <button type="button" class="btn big" data-cmd="BLOCK">차단</button>
+      <button type="button" class="btn big" data-cmd="CANCEL">취소</button>
     </div>
-    <div class="btn-row">
-      <label>SIM STEP 헤딩 <input id="simHead" type="number" value="0" step="1"></label>
-      <label>걸음 수 <input id="simN" type="number" value="1" min="1" max="40"></label>
-      <button type="button" id="btnSimStep">SIM STEP</button>
-      <button type="button" id="btnSimHead">SIM HEAD</button>
+    <p id="dockHint" class="dock-hint"></p>
+  </nav>
+
+  <details class="dev">
+    <summary>개발 · 점검 도구</summary>
+    <div class="dev-body">
+      <section>
+        <h3>모터 하나씩 시험 · 시뮬레이터</h3>
+        <div class="row" id="dirRow"></div>
+        <div class="row">
+          <label>SIM STEP 방위(도) <input id="simHead" type="number" value="0" step="1" inputmode="numeric"></label>
+          <label>걸음 수 <input id="simN" type="number" value="1" min="1" max="40" inputmode="numeric"></label>
+          <button type="button" id="btnSimStep" class="btn small">SIM STEP</button>
+          <button type="button" id="btnSimHead" class="btn small">SIM HEAD</button>
+        </div>
+      </section>
+      <section>
+        <h3>녹화 · 재생</h3>
+        <div class="row">
+          <button type="button" id="btnSave" class="btn small">녹화 저장(JSONL)</button>
+          <label class="file">재생 파일 <input id="replayFile" type="file" accept=".jsonl,.json,text/plain"></label>
+          <button type="button" id="btnReplay" class="btn small">재생 시작</button>
+          <button type="button" id="btnReplayStop" class="btn small">재생 중지</button>
+        </div>
+      </section>
+      <section>
+        <h3>지연 측정 · 개발 상세</h3>
+        <label>카메라로 잰 지연(ms) <input id="cameraDelay" type="number" min="0" step="1" placeholder="예: 84" inputmode="numeric"></label>
+        <p id="cameraDelayView" class="muted">카메라 측정값: 없음</p>
+        <p id="devFacts" class="muted"></p>
+      </section>
+      <section>
+        <h3>신호 범례</h3>
+        <ul class="legend">
+          <li><b>방향(DIRECTION k)</b> 모터 k 한 개, 250ms 켜짐 · 950ms 꺼짐 반복</li>
+          <li><b>확인(CONFIRM)</b> 정면 모터 80ms</li>
+          <li><b>차단(BLOCKED)</b> 양옆(2번·6번) 150ms 켜짐·150ms 꺼짐, 두 번</li>
+          <li><b>도착(ARRIVED)</b> 0번부터 7번까지 90ms씩 순서대로, 두 바퀴</li>
+          <li><b>경로 없음(NO_ROUTE)</b> 전체 800ms 켜짐 · 2200ms 꺼짐 반복</li>
+          <li><b>현재 출력하지 않음</b> MODE_AUTO, STOP은 정의만 있다</li>
+        </ul>
+        <p class="muted">빨간 점등은 벨트가 보낸 HAP(모터 출력 보고)만 근거로 합니다. 노랑·주황 표시는 명령을 보냈지만 보고가 아직 없는 경우입니다. 켜진 직후 150ms 잔광은 표시용입니다. HAP와 모터 핀 LED는 GPIO 출력의 증거이지 진동의 증거가 아닙니다.</p>
+      </section>
+      <section>
+        <h3>수신 로그</h3>
+        <pre id="logView"></pre>
+      </section>
     </div>
-    <div class="btn-row wrap" id="dirRow"></div>
-  </section>
-
-  <section class="card legend">
-    <h2>신호 범례</h2>
-    <ul>
-      <li><b>방향 DIRECTION k</b> — 모터 k 1개, 250ms 켜짐 / 950ms 꺼짐</li>
-      <li><b>확인 CONFIRM</b> — 정면 80ms (코드: ON 80 + OFF 150)</li>
-      <li><b>차단 BLOCKED</b> — 2+6 양옆, 150/150 두 번</li>
-      <li><b>도착 ARRIVED</b> — 0→7 순차 90ms, 2바퀴</li>
-      <li><b>경로 없음 NO_ROUTE</b> — 전체 800ms / 2200ms 반복</li>
-      <li><b>미사용</b> — MODE_AUTO, STOP 은 정의만 있고 현재 출력하지 않음</li>
-    </ul>
-    <p>빨간 점등은 벨트가 보낸 HAP 마스크만 사용합니다. 노란 점선은 명령을 보냈으나 아직 보고가 없는 대기 상태입니다. 잔광 150ms는 표시용입니다.</p>
-  </section>
-
-  <section class="card extra">
-    <h2>녹화 · 재생 · 지연</h2>
-    <div class="btn-row wrap">
-      <button type="button" id="btnSave">녹화 저장 JSONL</button>
-      <label class="file">재생 파일 <input id="replayFile" type="file" accept=".jsonl,.json,text/plain"></label>
-      <button type="button" id="btnReplay">REPLAY 시작</button>
-      <button type="button" id="btnReplayStop">재생 중지</button>
-    </div>
-    <label>카메라 지연 측정값(ms) <input id="cameraDelay" type="number" min="0" step="1" placeholder="예: 84"></label>
-    <p id="cameraDelayView">카메라 측정값: 없음</p>
-  </section>
-
-  <section class="card dev" id="devPanel">
-    <h2>수신 로그</h2>
-    <pre id="logView"></pre>
-  </section>
+  </details>
 
   <script type="module" src="./src/app.js"></script>
 </body>

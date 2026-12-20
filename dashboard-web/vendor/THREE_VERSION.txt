@@ -2,3 +2,8 @@ three.js 0.170.0 (r170)
 File: three.module.min.js
 License: MIT (see THREE-LICENSE.txt)
 Source: https://github.com/mrdoob/three.js (npm package three@0.170.0)
+
+File: GLTFLoader.js, BufferGeometryUtils.js
+License: MIT (three.js, 위와 같음)
+Source: npm package three@0.170.0, examples/jsm/loaders/GLTFLoader.js 및 examples/jsm/utils/BufferGeometryUtils.js
+변경: import 'three' 를 './three.module.min.js' 로, 로더의 유틸 경로를 './BufferGeometryUtils.js' 로 바꿨다(import map 없이 iOS에서도 동작하도록). 그 밖의 내용은 그대로다.

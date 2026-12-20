@@ -62,10 +62,15 @@ GPS는 센싱 앱이 CSV에만 남기고 BLE로는 보내지 않는다. 실내�
 
 발표용 웹 대시보드는 `dashboard-web/`에 있다. 저장소 루트에서
 `python -m http.server 8000`을 실행한 뒤 Chrome/Edge로
-`http://localhost:8000/dashboard-web/`를 연다. 보드 없이 화면을 보려면 **SIM 시작**을
+`http://localhost:8000/dashboard-web/`를 연다. 보드 없이 화면을 보려면 **시뮬레이션**을
 누른다. 빨간 점등은 벨트가 보낸 `HAP` 마스크만 쓰며, GPIO 출력 보고이지 실제 진동의
 증거는 아니다. iOS Safari는 Web Bluetooth가 없어 Bluefy 같은 브라우저가 필요하고,
 폰에서 열려면 HTTPS가 필요하다.
+
+3D 벨트(`dashboard-web/assets/belt.glb`)는 Blender 4.5로 다시 만들 수 있다.
+`"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe" --background --python dashboard-web/model/build_belt.py`
+실물 사진·도면이 없어 문서의 부품 정보로 만든 모델이며, 실물과 다를 수 있다.
+글꼴 Pretendard(SIL OFL)와 three.js(MIT) 로더는 `dashboard-web/fonts`, `vendor`에 로컬로 들어 있다.
 
 ## 3. 구성
 
