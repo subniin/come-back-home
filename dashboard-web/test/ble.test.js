@@ -157,6 +157,9 @@ test('C: user cancelling the chooser is not an error', async () => {
   await link.connect(); // throw 하지 않는다
   assert.equal(statuses.at(-1), '연결 안 됨');
   assert.equal(isUserCancel(new Error('x')), false);
+  const noAdapter = new Error('Bluetooth adapter not available.');
+  noAdapter.name = 'NotFoundError';
+  assert.equal(isUserCancel(noAdapter), false);
 });
 
 test('D: 연결됨 is announced before the STATUS command goes out', async () => {

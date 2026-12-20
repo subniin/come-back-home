@@ -31,9 +31,9 @@ export function createWriteQueue(writeFn, onError) {
   };
 }
 
-/** 장치 선택창을 사용자가 닫은 경우. 오류가 아니다. */
+/** 장치 선택창을 사용자가 닫은 경우. 오류가 아니다. NotFoundError는 어댑터 없음 등에도 쓰이므로 메시지로만 판정한다. */
 export function isUserCancel(err) {
-  return !!err && (err.name === 'NotFoundError' || /cancel/i.test(String(err.message || '')));
+  return !!err && /cancel/i.test(String(err.message || ''));
 }
 
 /**
