@@ -4,14 +4,14 @@ import { AFTERGLOW_MS } from './store.js';
 
 /** 3D 벨트: assets/belt.glb(model/build_belt.py가 만든다)를 읽고 HAP 상태만 입힌다. */
 export const STAGE_NAMES = ['앞', '오른앞', '오른쪽', '오른뒤', '뒤', '왼뒤', '왼쪽', '왼앞'];
-export const DEFAULT_PITCH = 52;
+export const DEFAULT_PITCH = 50;
 const MIN_PITCH = 34;
 const MAX_PITCH = 82;
 const WAVE_Y = 0.2;
 const WAVE_PERIOD = 300;
 const WAVE_COUNT = 3;
-const LABEL_OUT = 0.34;
-const LABEL_Y = 0.04;
+const LABEL_GAP = 6;
+const FIT_MARGIN = 6;
 
 const ON_RED = new THREE.Color(0xff2d20);
 const HOUSE_ON = new THREE.Color(0x4a0d08);
@@ -146,8 +146,8 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError } = {}) {
   // ---- 시점 ----
   const view = { yaw: 0, pitch: DEFAULT_PITCH, dist: 9 };
   let tween = null;
-  let beltRx = 1.05;
-  let beltRz = 0.85;
+  let beltRx = 1.17;
+  let beltRz = 0.83;
 
   function placeCamera() {
     const yaw = THREE.MathUtils.degToRad(view.yaw);
@@ -158,45 +158,82 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError } = {}) {
     fill.position.copy(camera.position).multiplyScalar(0.9).add(new THREE.Vector3(0, 2, 0));
   }
 
-  /** 기본 시점에서 번호표와 띠 전체가 여백 안에 들어오는 거리를 구한다. */
+  const tmp = new THREE.Vector3();
+  const tmp2 = new THREE.Vector3();
+
+  /** 번호표 위치(캔버스 픽셀). 모터에서 화면상 바깥쪽으로 표 크기만큼 비켜 놓는다. */
+  function labelPositions(w, h) {
+    const out = [];
+    for (let i = 0; i < 8; i++) {
+      const m = motors[i];
+      const el = labels[i];
+      const hw = (el.offsetWidth || 56) / 2;
+      const hh = (el.offsetHeight || 40) / 2;
+      tmp.copy(m.center).project(camera);
+      tmp2.copy(m.center).addScaledVector(m.out, -0.1).project(camera); // 띠 안쪽(몸 쪽)으로
+      let dx = (tmp2.x - tmp.x) * w;
+      let dy = -(tmp2.y - tmp.y) * h;
+      const len = Math.hypot(dx, dy) || 1;
+      dx /= len;
+      dy /= len;
+      const clear = Math.max(len * 0.35, 6); // 번호표는 고리 안쪽에 둔다. 하우징 몸체(바깥쪽)를 덮지 않는다
+      const gap = clear + Math.abs(dx) * hw + Math.abs(dy) * hh + LABEL_GAP;
+      out.push({ x: ((tmp.x + 1) / 2) * w + dx * gap, y: ((1 - tmp.y) / 2) * h + dy * gap, hw, hh });
+    }
+    return out;
+  }
+
+  function labelsOverlap(w, h) {
+    const p = labelPositions(w, h);
+    for (let i = 0; i < p.length; i++) {
+      for (let j = i + 1; j < p.length; j++) {
+        if (Math.abs(p[i].x - p[j].x) < p[i].hw + p[j].hw && Math.abs(p[i].y - p[j].y) < p[i].hh + p[j].hh) return true;
+      }
+    }
+    return false;
+  }
+
+  /** 기본 시점에서 번호표와 띠 전체가 캔버스 안에 들어오는 가장 가까운 거리를 구한다. */
   function fit() {
     const w = canvas.clientWidth || 320;
     const h = canvas.clientHeight || 320;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    const lw = labels[0].offsetWidth || 56;
-    const lh = labels[0].offsetHeight || 44;
-    const padX = (lw / 2 + 12) / w * 2;
-    const padY = (lh / 2 + 12 + 8) / h * 2;
-    const limX = 1 - padX;
-    const limY = 1 - padY;
-    const pts = [];
-    for (const m of motors) {
-      if (!m.node) continue;
-      pts.push(new THREE.Vector3(m.center.x + m.out.x * LABEL_OUT, LABEL_Y, m.center.z + m.out.z * LABEL_OUT));
-    }
+    const rim = [];
     for (let a = 0; a < 360; a += 10) {
       const r = THREE.MathUtils.degToRad(a);
-      for (const y of [-0.16, 0.16]) pts.push(new THREE.Vector3(Math.sin(r) * beltRx, y, Math.cos(r) * beltRz));
+      for (const y of [-0.12, 0.12]) rim.push(new THREE.Vector3(Math.sin(r) * (beltRx + 0.16), y, Math.cos(r) * (beltRz + 0.16)));
     }
+    // 켜진 모터의 파동(반지름 약 0.36)도 잘리지 않게 포함한다
+    for (const m of motors) if (m.node) rim.push(new THREE.Vector3(m.center.x + m.out.x * 0.34, WAVE_Y, m.center.z + m.out.z * 0.34));
     const savedYaw = view.yaw;
     const savedPitch = view.pitch;
     view.yaw = 0;
     view.pitch = DEFAULT_PITCH;
+    camera.clearViewOffset();
     let dist = 9;
-    for (let it = 0; it < 8; it++) {
+    let ext = { y0: 0, y1: h };
+    for (let it = 0; it < 16; it++) {
       view.dist = dist;
       placeCamera();
-      let worst = 0.01;
-      for (const p of pts) {
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+      const add = (x, y, hw, hh) => { x0 = Math.min(x0, x - hw); x1 = Math.max(x1, x + hw); y0 = Math.min(y0, y - hh); y1 = Math.max(y1, y + hh); };
+      for (const p of rim) {
         const v = p.clone().project(camera);
-        worst = Math.max(worst, Math.abs(v.x) / limX, Math.abs(v.y) / limY);
+        add(((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h, 0, 0);
       }
-      dist *= worst;
+      if (motors[0].node) for (const l of labelPositions(w, h)) add(l.x, l.y, l.hw, l.hh);
+      ext = { y0, y1 };
+      const halfW = Math.max(w / 2 - x0, x1 - w / 2) + FIT_MARGIN;
+      const halfH = (y1 - y0) / 2 + FIT_MARGIN;
+      dist *= Math.pow(Math.max(0.05, halfW / (w / 2), halfH / (h / 2)), 0.9);
     }
+    // 위아래 여백이 같도록 화면 안에서 위치를 맞춘다
+    const shift = (ext.y0 + ext.y1) / 2 - h / 2;
+    view.dist = dist;
+    camera.setViewOffset(w, h, 0, shift, w, h);
     view.yaw = savedYaw;
     view.pitch = savedPitch;
-    view.dist = dist;
     placeCamera();
   }
 
@@ -298,10 +335,24 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError } = {}) {
   function resize() {
     const w = canvas.clientWidth || 320;
     const h = canvas.clientHeight || 320;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w, h, false);
+    // 번호표 글자는 글꼴 설정이 아니라 3D 영역 크기에 맞춘다
+    labelLayer.style.setProperty('--lab', `${Math.round(Math.max(13, Math.min(h * 0.034, 64)))}px`);
+    labelLayer.dataset.size = h < 250 || w < 340 ? 'xs' : h < 400 || w < 520 ? 's' : 'l';
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     fit();
+    // 번호표가 서로 겹치면 겹치지 않을 때까지 글자를 줄인다(좁은 3D 영역, 큰 글꼴 설정)
+    let lab = Math.round(Math.max(13, Math.min(h * 0.034, 64)));
+    for (let pass = 0; pass < 6 && motors[0].node && labelsOverlap(w, h); pass++) {
+      lab = Math.max(9, Math.round(lab * 0.85));
+      labelLayer.style.setProperty('--lab', `${lab}px`);
+      if (lab <= 11) labelLayer.dataset.size = 'xs';
+      fit();
+    }
+    render(); // 크기가 바뀐 즉시 다시 그려 빈 프레임이 보이지 않게 한다
+    updateLabels();
   }
 
   // ---- HAP 상태 반영 ----
@@ -319,6 +370,7 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError } = {}) {
       t.wasOn = on;
       t.on = on;
       t.glow = glow;
+      t.glowLeft = m.afterglowLeft || 0;
       t.gray = gray;
       t.pending = !gray && m.pending ? m.pendingState : null;
       t.mismatch = !gray && m.mismatch;
@@ -331,8 +383,6 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError } = {}) {
     }
   }
 
-  const tmp = new THREE.Vector3();
-
   function updateVisuals(now) {
     for (let i = 0; i < 8; i++) {
       const m = motors[i];
@@ -341,8 +391,7 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError } = {}) {
       if (!m.node) continue;
       let k = 0;                                  // 0..1 발광 세기
       if (t.on) k = 1;
-      else if (t.glow && t.offAt != null) k = Math.max(0, 1 - (now - t.offAt) / AFTERGLOW_MS);
-      else if (t.glow) k = 0.5;
+      else if (t.glow) k = Math.min(1, t.glowLeft / AFTERGLOW_MS);
       // 발광
       m.lens.emissive.copy(ON_RED).multiplyScalar(k * 3.2);
       m.lens.color.copy(m.lensBase).lerp(ON_RED, k * 0.5);
@@ -369,7 +418,7 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError } = {}) {
         }
         const phase = (age % WAVE_PERIOD) / WAVE_PERIOD;
         const ease = 1 - (1 - phase) * (1 - phase);
-        const s = 0.12 + 0.24 * ease;
+        const s = 0.10 + 0.21 * ease;
         ring.visible = true;
         ring.position.set(m.center.x, WAVE_Y, m.center.z);
         ring.scale.set(s, 1, s);
@@ -399,21 +448,17 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError } = {}) {
   function updateLabels() {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
+    const pos = motors[0].node ? labelPositions(w, h) : null;
     for (let i = 0; i < 8; i++) {
-      const m = motors[i];
-      if (!m.node) {
-        labels[i].style.visibility = 'hidden';
+      const el = labels[i];
+      if (!pos) {
+        el.style.visibility = 'hidden';
         continue;
       }
-      tmp.copy(m.center).addScaledVector(m.out, LABEL_OUT);
-      tmp.y += LABEL_Y;
-      tmp.project(camera);
+      const l = pos[i];
       // 돌려 보는 동안에도 번호표가 화면 밖으로 잘리지 않게 가장자리에서 멈춘다
-      const el = labels[i];
-      const hw = el.offsetWidth / 2 + 6;
-      const hh = el.offsetHeight / 2 + 6;
-      const x = Math.min(w - hw, Math.max(hw, ((tmp.x + 1) / 2) * w));
-      const y = Math.min(h - hh, Math.max(hh, ((1 - tmp.y) / 2) * h));
+      const x = Math.min(w - l.hw - 2, Math.max(l.hw + 2, l.x));
+      const y = Math.min(h - l.hh - 2, Math.max(l.hh + 2, l.y));
       el.style.visibility = 'visible';
       el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
     }
@@ -442,6 +487,20 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError } = {}) {
     state,
     ready,
     view,
+    /** 화면 확인용: 띠가 차지하는 화면 범위(캔버스 픽셀) */
+    beltBounds: () => {
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+      for (let a = 0; a < 360; a += 5) {
+        const r = THREE.MathUtils.degToRad(a);
+        for (const y of [-0.13, 0.13]) {
+          const v = new THREE.Vector3(Math.sin(r) * beltRx, y, Math.cos(r) * beltRz).project(camera);
+          const px = ((v.x + 1) / 2) * w, py = ((1 - v.y) / 2) * h;
+          x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+        }
+      }
+      return { x0, x1, y0, y1, w, h };
+    },
     /** 화면 확인용: 모터 라벨의 화면 위치 */
     labelRects: () => labels.map((el) => el.getBoundingClientRect()),
     isDefaultView: () => Math.abs(view.yaw) < 0.5 && Math.abs(view.pitch - DEFAULT_PITCH) < 0.5,

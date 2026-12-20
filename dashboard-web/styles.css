@@ -21,8 +21,9 @@
 }
 
 * { box-sizing: border-box; }
-html { font-size: 16px; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
-html.present { font-size: clamp(16px, 1.85vh, 28px); }
+/* 글자 크기는 화면 높이와 너비 중 더 빡빡한 쪽에 맞춰 연속으로 커진다(1080p에서 16px, 4K에서 32px). 100%는 사용자의 기본 글꼴 크기라 큰 글꼴 설정도 따른다. */
+html { font-size: min(48px, max(87.5%, min(1.48vh, 0.85vw))); -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+html.present { font-size: min(56px, max(81%, min(1.85vh, 1.05vw))); }
 body {
   margin: 0; min-height: 100vh; min-height: 100dvh;
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto;
@@ -69,13 +70,13 @@ button, input, summary { font: inherit; color: inherit; }
 
 /* ---------- 버튼 ---------- */
 .btn {
-  min-height: 2.75rem; padding: 0.35rem 1.1rem; border-radius: 10px; cursor: pointer;
+  min-height: max(44px, 2.75rem); padding: 0.35rem 1.1rem; border-radius: 10px; cursor: pointer;
   background: transparent; border: 1px solid var(--line-strong); color: var(--text); font-weight: 600;
   transition: background-color 140ms ease-out, border-color 140ms ease-out, transform 120ms ease-out;
   touch-action: manipulation; user-select: none; -webkit-user-select: none;
 }
 .btn.primary { background: var(--text); color: #0a0e13; border-color: var(--text); }
-.btn.small { min-height: 2.25rem; padding: 0.2rem 0.8rem; font-weight: 400; }
+.btn.small { min-height: max(40px, 2.25rem); padding: 0.2rem 0.8rem; font-weight: 400; }
 .btn.big { min-height: 3.5rem; min-width: 7.5rem; font-size: 1.25rem; padding: 0.4rem 1.6rem; }
 .btn:active:not(:disabled) { transform: scale(0.97); }
 .btn:disabled, .btn[aria-disabled="true"] { opacity: 0.38; cursor: not-allowed; }
@@ -94,7 +95,7 @@ button, input, summary { font: inherit; color: inherit; }
 .layout {
   display: grid; grid-template-columns: minmax(0, 1fr) clamp(22rem, 30vw, 34rem); gap: var(--pad);
   grid-template-rows: minmax(0, 1fr);
-  padding: var(--pad); min-height: 34rem; min-width: 0;
+  padding: var(--pad); min-height: 22rem; min-width: 0;
 }
 .stage { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; min-height: 0; }
 .stage-view {
@@ -109,8 +110,8 @@ button, input, summary { font: inherit; color: inherit; }
   padding: 0.15rem 0.6rem 0.2rem; border-radius: 999px; line-height: 1.2;
   background: rgba(10, 14, 19, 0.82); border: 1px solid var(--line-strong); color: var(--text);
 }
-.mlabel b { font-size: 1.35rem; font-weight: 600; }
-.mlabel span { font-size: 0.8125rem; color: var(--muted); }
+.mlabel b { font-size: var(--lab, 1.35rem); font-weight: 600; }
+.mlabel span { font-size: calc(var(--lab, 1.35rem) * 0.6); color: var(--muted); }
 .mlabel em { position: absolute; left: 50%; top: 100%; transform: translateX(-50%); margin-top: 0.15rem; font-style: normal; font-size: 0.75rem; font-weight: 600; padding: 0 0.45rem; border-radius: 6px; background: #3a2c0c; color: var(--warn); display: none; }
 .mlabel[data-note="wait"] em, .mlabel[data-note="warn"] em { display: block; }
 .mlabel[data-note="warn"] em { background: #4a2408; color: #ffb066; }
@@ -126,12 +127,13 @@ button, input, summary { font: inherit; color: inherit; }
 .stage-tools { position: absolute; right: 0.6rem; bottom: 0.6rem; display: flex; align-items: center; gap: 0.6rem; }
 .drag-hint { font-size: 0.8125rem; color: var(--faint); }
 
-.motor-list { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 0.4rem; list-style: none; }
+.motor-list { --cell: 6.4rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(var(--cell), 1fr)); gap: 0.4rem; list-style: none; }
 .motor-list li {
   display: flex; flex-direction: column; padding: 0.35rem 0.6rem; border-radius: 10px;
   border: 1px solid var(--line); background: var(--panel); line-height: 1.25; min-width: 0;
 }
 .motor-list b { font-weight: 600; white-space: nowrap; }
+.motor-list b small { font-size: inherit; font-weight: inherit; }
 .motor-list span { font-size: 0.8125rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .motor-list li.on { background: var(--motor-on); border-color: #ffd2cd; color: #fff; }
 .motor-list li.on span { color: #ffe3e0; font-weight: 600; }
@@ -146,9 +148,10 @@ button, input, summary { font: inherit; color: inherit; }
 .now { padding-bottom: var(--pad); border-bottom: 1px solid var(--line); }
 .now-title { font-size: 2.25rem; font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; min-height: 2.6rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .now-sub { margin-top: 0.3rem; color: var(--muted); font-size: 1.0625rem; min-height: 1.6rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.3rem; list-style: none; margin-top: 0.8rem; }
-.steps li { text-align: center; padding: 0.3rem 0; border-radius: 8px; border: 1px solid var(--line); color: var(--faint); font-size: 0.875rem; }
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(4.4rem, 1fr)); gap: 0.3rem; list-style: none; margin-top: 0.8rem; }
+.steps li { text-align: center; padding: 0.3rem 0.2rem; white-space: nowrap; border-radius: 8px; border: 1px solid var(--line); color: var(--faint); font-size: 0.875rem; }
 .steps li[aria-current="step"] { background: var(--text); color: #0a0e13; border-color: var(--text); font-weight: 600; }
+.phase-note:empty { display: none; }
 .phase-note { margin-top: 0.4rem; min-height: 1.3rem; color: var(--warn); font-size: 0.875rem; }
 
 .link { padding-bottom: var(--pad); border-bottom: 1px solid var(--line); }
@@ -160,7 +163,7 @@ button, input, summary { font: inherit; color: inherit; }
 .viz { display: flex; flex-direction: column; min-height: 0; gap: 0.4rem; }
 .viz h2 { font-size: 0.9375rem; font-weight: 600; color: var(--text); }
 .viz h2 .sub { font-weight: 400; font-size: 0.8125rem; margin-left: 0.4rem; }
-.canvas-wrap { position: relative; flex: 1 1 auto; min-height: 7rem; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); overflow: hidden; }
+.canvas-wrap { position: relative; flex: 1 1 auto; min-height: 4.5rem; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); overflow: hidden; }
 .canvas-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 1rem; text-align: center; color: var(--faint); font-size: 0.875rem; pointer-events: none; }
 .guide-meta { min-height: 1.3rem; color: var(--muted); font-size: 0.875rem; }
@@ -192,41 +195,100 @@ input[type="number"] { width: 5.5rem; min-height: 2.25rem; padding: 0.2rem 0.5re
 
 /* ---------- 큰 화면 ---------- */
 html.present .dev, html.present .drag-hint { display: none; }
-html.present .top { padding-block: 0.6rem; }
 html.present .brand p { display: none; }
 html.present .badge strong { font-size: 1.5rem; }
 html.present .now-title { font-size: 2.6rem; min-height: 3rem; }
-html.present .mlabel b { font-size: 1.6rem; }
-html.present .mlabel span { font-size: 0.9375rem; }
+/* 번호표 크기는 3D 영역 크기에 맞춘다(belt3d.js가 data-size를 정한다) */
+.label-layer[data-size="s"] .mlabel span, .label-layer[data-size="xs"] .mlabel span { display: none; }
+.label-layer[data-size="s"] .mlabel { padding: 0.05rem 0.5rem; }
+.label-layer[data-size="xs"] .mlabel { padding: 0 0.35rem; }
+@media (pointer: coarse) { .btn, .btn.small, summary, input[type="number"] { min-height: 44px; } }
+/* 가로로 넓은 화면의 큰 화면 모드는 스크롤 없이 한 화면에 들어간다 */
+@media (min-width: 900px) and (min-aspect-ratio: 6/5) {
+  html.present body { height: 100vh; height: 100dvh; overflow: hidden; }
+  html.present .layout { min-height: 0; }
+  html.present .canvas-wrap { min-height: 3rem; }
+  html.present .viz h2 { font-size: 0.8125rem; }
+}
+.steps li[data-p="NO_ROUTE"][aria-current="step"] { background: var(--warn); border-color: var(--warn); }
+.hidden-btn { display: none !important; }
 
-/* ---------- 좁은 화면 ---------- */
-@media (max-width: 900px) {
-  html, html.present { font-size: 15px; }
-  .top { grid-template-columns: minmax(0, 1fr); gap: 0.6rem; padding-block: 0.6rem; }
-  .badge { justify-self: stretch; }
-  .top-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.4rem; }
-  .top-actions .btn { padding-inline: 0.2rem; font-size: 0.875rem; }
+/* ---------- 세로로 긴 화면과 좁은 화면: 한 줄 세로 배치 ---------- */
+@media (max-aspect-ratio: 6/5), (max-width: 899px) {
   .layout { display: flex; flex-direction: column; gap: 0.8rem; min-height: 0; }
   .stage, .side { display: contents; }
-  .stage-view { order: 1; }
-  .now { order: 2; padding-bottom: 0.8rem; }
-  .motor-list { order: 3; }
+  /* 첫 화면(머리줄 + 벨트 + 안내 + 모터 칸 + 조작 줄)이 한 화면에 들어오도록 벨트 높이를 남는 만큼 준다 */
+  .stage-view { order: 1; flex: none; min-height: 0; height: clamp(13.5rem, min(calc(100vh - 26rem), 85vw), 46rem); height: clamp(13.5rem, min(calc(100dvh - 26rem), 85vw), 46rem); }
+  .now { order: 2; padding-bottom: 0.6rem; }
+  .motor-list { order: 3; --cell: 5.6rem; }
   .truth { order: 4; }
   .link { order: 5; }
-  .viz { order: 6; }
-  .stage-view { min-height: 0; aspect-ratio: 1 / 0.92; flex: none; }
-  .motor-list { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .viz { order: 6; min-height: 11rem; }
   .side { grid-template-rows: none; }
-  .viz { min-height: 11rem; }
-  .now-title { font-size: 1.75rem; min-height: 2rem; }
+  .now-title { font-size: 1.75rem; min-height: 2.1rem; }
   html.present .now-title { font-size: 1.75rem; }
-  .mlabel span, .drag-hint { display: none; }
-  .mlabel { padding: 0.05rem 0.5rem; }
-  .mlabel b { font-size: 1.1rem; }
-  .btn.big { flex: 1; min-width: 0; padding-inline: 0.4rem; }
-  .dock-main { width: 100%; }
+  .drag-hint { display: none; }
   .dock { gap: 0.4rem; padding-top: 0.5rem; }
+  .dock-main { width: 100%; }
+  .btn.big { flex: 1; min-width: 0; padding-inline: 0.4rem; min-height: 3rem; }
   .dev-body { grid-template-columns: minmax(0, 1fr); }
+  html.present .dev { display: block; }
+}
+@media (max-aspect-ratio: 6/5) and (min-width: 700px), (max-width: 899px) and (min-width: 700px) {
+  .stage-view { height: clamp(15rem, min(calc(100vh - 30rem), 75vw), 46rem); height: clamp(15rem, min(calc(100dvh - 30rem), 75vw), 46rem); }
+  .layout { gap: 1rem; }
+}
+@media (max-width: 340px) {
+  .stage-view { height: clamp(12rem, calc(100vh - 28.5rem), 46rem); height: clamp(12rem, calc(100dvh - 28.5rem), 46rem); }
+}
+@media (max-width: 699px) {
+  .brand { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .motor-list li { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 0.3rem; padding: 0.25rem 0.4rem; }
+  .motor-list b small { display: none; }
+  .motor-list span { font-size: 0.75rem; }
+  .now-sub { min-height: 1.4rem; margin-top: 0.1rem; }
+  .steps { margin-top: 0.5rem; }
+  .btn.big { min-height: 2.75rem; }
+  .top { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; padding-block: 0.5rem; }
+  .brand p { display: none; }
+  .badge { justify-self: stretch; padding-block: 0.25rem; }
+  .badge strong { font-size: 1.125rem; }
+  .top-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0.4rem; }
+  .top-actions .btn { padding-inline: 0.2rem; font-size: 0.9375rem; }
+  #btnPresent { display: none; }
+}
+
+/* ---------- 가로로 낮은 화면(휴대폰 가로): 벨트와 안내를 나란히 ---------- */
+@media (min-aspect-ratio: 5/4) and (max-height: 600px) {
+  body { grid-template-columns: minmax(0, 1fr) minmax(15rem, 23rem); grid-template-rows: auto max(14rem, calc(100vh - 8rem)) auto; grid-template-rows: auto max(14rem, calc(100dvh - 8rem)) auto; min-height: 100dvh; }
+  .head, .dev { grid-column: 1 / -1; }
+  .layout, .side { display: contents; }
+  .stage { display: flex; grid-column: 1; grid-row: 2 / span 2; padding: 0.5rem 0 0.5rem var(--pad); min-height: 14rem; }
+  .stage-view { order: 0; height: auto; flex: 1 1 auto; min-height: 9rem; }
+  .motor-list { order: 0; --cell: 2rem; }
+  .motor-list li { padding: 0.2rem 0.3rem; }
+  .motor-list span, .motor-list b small { display: none; }
+  .drag-hint { display: none; }
+  html.present .link, html.present .viz { display: none; }
+  .now { grid-column: 2; grid-row: 2; order: 0; padding: 0.5rem var(--pad) 0.4rem 0.8rem; overflow: hidden; }
+  .now-title, html.present .now-title { font-size: 1.5rem; min-height: 1.8rem; }
+  .now-sub { font-size: 0.9375rem; min-height: 1.3rem; margin-top: 0.1rem; }
+  .steps { margin-top: 0.4rem; }
+  .steps li { padding: 0.1rem 0; font-size: 0.75rem; }
+  .phase-note { margin-top: 0.2rem; min-height: 1rem; }
+  .dock { grid-column: 2; grid-row: 3; position: static; padding: 0.4rem var(--pad) 0.4rem 0.8rem; border-top: 0; flex-direction: column; align-items: stretch; gap: 0.2rem; }
+  .dock-main { width: 100%; }
+  .btn.big { min-height: 2.75rem; font-size: 1rem; flex: 1; min-width: 0; padding-inline: 0.2rem; }
+  .dock-hint { font-size: 0.75rem; min-height: 0; }
+  .link, .viz { grid-column: 1 / -1; padding: 0 var(--pad); }
+  .viz { min-height: 10rem; }
+  .top { grid-template-columns: auto minmax(0, 1fr) auto; padding-block: 0.3rem; gap: 0.5rem 1rem; }
+  .brand p, .badge-text span { display: none; }
+  .badge { padding-block: 0.1rem; }
+  .badge strong { font-size: 1rem; }
+  .btn { min-height: 2.75rem; padding-inline: 0.7rem; font-size: 0.9375rem; }
+  .btn.small { min-height: 2.75rem; }
+  .truth { font-size: 0.75rem; line-height: 1.3; }
 }
 
 @media (prefers-reduced-motion: reduce) {

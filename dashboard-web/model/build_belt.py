@@ -23,10 +23,10 @@ from mathutils import Matrix, Vector
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'belt.glb')
 
-RX, RY = 1.0, 0.80          # 허리 타원 반지름 (좌우, 앞뒤)
+RX, RY = 1.12, 0.78          # 허리 타원 반지름 (좌우, 앞뒤). 몸통은 앞뒤보다 좌우가 넓다
 T = 0.034                   # 띠 두께
-H = 0.15                    # 띠 반폭(높이 방향). 폭 0.30
-BUCKLE_ANGLE = 23.0         # 모터 0과 1 사이(타원 곡률 때문에 조금 옮김)
+H = 0.10                    # 띠 반폭(높이 방향). 폭 0.20. 하우징이 띠보다 살짝 높아 위에서 본체가 보인다
+BUCKLE_ANGLE = 23.5         # 모터 0과 1 사이(타원 곡률 때문에 조금 옮김)
 CASE_ANGLE = 203.2          # 모터 4와 5 사이(타원 곡률 때문에 호 길이가 같도록 조금 옮김)
 MOTOR_ARC = 0.27
 
@@ -280,11 +280,11 @@ def build_motor(k, mat_pad, m_house, m_lens, m_bezel, m_thread, root):
     hpp = half_phi(phi, pad_arc)
 
     def pad_prof(u):
-        return rrect(0.125, surf - 0.002, surf + 0.011, 0.01, seg=2)
+        return rrect(0.092, surf - 0.002, surf + 0.011, 0.01, seg=2)
     pad_faces = sweep(pad_bm, phi - hpp, phi + hpp, pad_prof, 8, mats=None)
     # 패드 테두리 봉제선
     th_bm = bmesh.new()
-    zb = 0.108
+    zb = 0.074
     for zs in (-1, 1):
         a = phi - hpp + 0.02 / speed(phi)
         while a < phi + hpp - 0.02 / speed(phi):
@@ -305,7 +305,7 @@ def build_motor(k, mat_pad, m_house, m_lens, m_bezel, m_thread, root):
     bm = bmesh.new()
     base_d0, base_d1 = surf + 0.011, surf + 0.011 + 0.040
     lid_d1 = base_d1 + 0.030
-    zh = 0.092
+    zh = 0.108
     sweep(bm, phi - hp, phi + hp, housing_profiles(zh, base_d0, base_d1, 0.016, 0.0), 14)
     sweep(bm, phi - hp * 0.90, phi + hp * 0.90, housing_profiles(zh * 0.86, base_d1 - 0.002, lid_d1, 0.016, 0.014), 14)
     center = p + n * (base_d0 + 0.02)
@@ -337,7 +337,7 @@ def build_buckle(m_body, m_btn, m_grip):
     p, n, t = frame(phi)
     surf = T / 2
     bm = bmesh.new()
-    zh = 0.118
+    zh = 0.086
     gap = 0.012
     half_arc = 0.082
     for s in (-1, 1):
@@ -391,24 +391,24 @@ def build_control(m_pad, m_pack, m_case, m_lid, m_btn, m_dark):
 
     pad_bm = bmesh.new()
     sweep(pad_bm, phi - half_phi(phi, 0.40), phi + half_phi(phi, 0.40),
-          lambda u: rrect(0.135, surf - 0.002, surf + 0.011, 0.01, seg=2), 8)
+          lambda u: rrect(0.10, surf - 0.002, surf + 0.011, 0.01, seg=2), 8)
     pad = new_object('control_pad', pad_bm, [m_pad], origin=p + n * surf)
 
     bm = bmesh.new()
     pack_d0, pack_d1 = surf + 0.011, surf + 0.011 + 0.040
-    sweep(bm, phi - hp_pack, phi + hp_pack, housing_profiles(0.112, pack_d0, pack_d1, 0.016, 0), 14)
+    sweep(bm, phi - hp_pack, phi + hp_pack, housing_profiles(0.09, pack_d0, pack_d1, 0.016, 0), 14)
     pack = new_object('control_battery', bm, [m_pack], origin=p + n * surf)
 
     cm = bmesh.new()
     case_d0 = pack_d1 - 0.002
     case_d1 = case_d0 + 0.058
-    sweep(cm, phi - hp_case, phi + hp_case, housing_profiles(0.100, case_d0, case_d1, 0.014, 0.010), 14)
+    sweep(cm, phi - hp_case, phi + hp_case, housing_profiles(0.084, case_d0, case_d1, 0.014, 0.010), 14)
     case = new_object('control_case', cm, [m_case], origin=p + n * surf)
 
     lm = bmesh.new()
     lid_d1 = case_d1 + 0.016
     sweep(lm, phi - hp_case * 0.88, phi + hp_case * 0.88,
-          housing_profiles(0.082, case_d1 - 0.002, lid_d1, 0.012, 0.010), 14)
+          housing_profiles(0.07, case_d1 - 0.002, lid_d1, 0.012, 0.010), 14)
     lid = new_object('control_lid', lm, [m_lid], origin=p + n * surf)
 
     # 스위치 4개(START, RETURN, 모드, CANCEL): 뚜껑 위 일렬

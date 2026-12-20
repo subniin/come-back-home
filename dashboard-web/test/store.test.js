@@ -171,3 +171,40 @@ test('D: STATUS arriving right after connect is not marked as a previous phase',
   store.onLine('STATUS,phase=RECORDING', 100);
   assert.equal(store.snapshot(150).phaseStale, false);
 });
+
+test('afterglow counts 150ms from the OFF report, so a 250ms pulse still glows after it ends', () => {
+  const store = createStore();
+  store.onConnect({});
+  store.onLine('HAP,1,04', 1000);
+  store.onLine('HAP,2,00', 1250);
+  assert.equal(store.snapshot(1260).motors[2].on, false);
+  assert.equal(store.snapshot(1260).motors[2].afterglow, true);
+  assert.equal(store.snapshot(1399).motors[2].afterglow, true);
+  assert.equal(store.snapshot(1401).motors[2].afterglow, false);
+  store.onLine('HAP,3,00', 1300); // 하트비트가 OFF 시각을 늦추지 않는다
+  assert.equal(store.snapshot(1401).motors[2].afterglow, false);
+});
+
+test('afterglow ends at once on disconnect or stale report', () => {
+  const store = createStore();
+  store.onConnect({});
+  store.onLine('HAP,1,04', 1000);
+  store.onLine('HAP,2,00', 1250);
+  assert.equal(store.snapshot(1300).motors[2].afterglow, true);
+  assert.equal(store.snapshot(1250 + 2600).motors[2].afterglow, false);
+  store.onDisconnect();
+  assert.equal(store.snapshot(1300).motors[2].afterglow, false);
+});
+
+test('cancel keeps the recorded path; only a new START clears it', () => {
+  const store = createStore();
+  store.onConnect({});
+  store.onLine('PHASE,RECORDING', 10);
+  store.onLine('STEP,1,0.0,0.7,0.0', 20);
+  store.onLine('STEP,2,0.0,1.4,0.0', 30);
+  store.onLine('PHASE,RETURNING,retrace=3 nodes,dist=1.4m', 40);
+  store.onLine('PHASE,RECORDING (복귀 취소)', 50);
+  assert.equal(store.state.steps.length, 2);
+  store.onLine('PHASE,RECORDING', 60);
+  assert.equal(store.state.steps.length, 0);
+});

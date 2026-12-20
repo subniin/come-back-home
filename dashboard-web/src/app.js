@@ -2,7 +2,7 @@ import { createBanner } from './banner.js';
 import { createBleLink } from './ble.js';
 import { createBelt3d, STAGE_NAMES } from './belt3d.js';
 import { describeNow, DIR_NAME, freshness, PHASE_LABEL } from './copy.js';
-import { createPlayer, createRecorder, createSimulator, readRecording } from './replay.js';
+import { createPlayer, createRecorder, createSimulator, readRecording, saveText } from './replay.js';
 import { createStore, MOTOR_NAMES, TIMELINE_MS } from './store.js';
 
 const $ = (id) => document.getElementById(id);
@@ -234,7 +234,7 @@ function drawPath(snap) {
 const motorItems = [];
 for (let i = 0; i < 8; i++) {
   const li = document.createElement('li');
-  li.innerHTML = `<b>${i} ${STAGE_NAMES[i]}</b><span></span>`;
+  li.innerHTML = `<b>${i}<small> ${STAGE_NAMES[i]}</small></b><span></span>`;
   $('motorList').appendChild(li);
   motorItems.push({ li, state: li.querySelector('span'), cls: '', text: '' });
 }
@@ -293,12 +293,12 @@ function render() {
   const now_ = describeNow(snap);
   setText('nowTitle', now_.title);
   setText('nowSub', now_.sub);
-  const idx = { IDLE: 0, RECORDING: 1, RETURNING: 2, ARRIVED: 3 }[snap.phase];
+  const idx = { IDLE: 0, RECORDING: 1, RETURNING: 2, ARRIVED: 3, NO_ROUTE: 4 }[snap.phase];
   $('phaseSteps').querySelectorAll('li').forEach((li, i) => {
     if (i === idx && !snap.phaseStale) li.setAttribute('aria-current', 'step');
     else li.removeAttribute('aria-current');
   });
-  setText('phaseNote', snap.phaseStale ? `이전 단계(${PHASE_LABEL[snap.phase] || snap.phase}). 새 보고를 기다리는 중` : snap.phase === 'NO_ROUTE' ? '경로 없음 · 구조 요청 필요' : '');
+  setText('phaseNote', snap.phaseStale ? `이전 단계(${PHASE_LABEL[snap.phase] || snap.phase}). 새 보고를 기다리는 중` : snap.phase === 'NO_ROUTE' ? '갈 수 있는 길이 없어요 · 구조 요청 필요' : '');
 
   const g = snap.guide;
   setText('guideMeta', g && g.dir >= 0 && g.dir <= 7
@@ -321,10 +321,16 @@ function render() {
   const can = commandsAvailable();
   document.querySelectorAll('[data-cmd]').forEach((b) => { if (b.disabled === can) b.disabled = !can; });
   setText('dockHint', can ? '' : '벨트를 연결하거나 시뮬레이션을 시작하면 쓸 수 있어요');
+  // 지금 상태에서 쓸 수 있는 단추만 보인다
   const live = mode === 'live';
-  $('btnConnect').disabled = live && (snap.connected || snap.connecting);
-  $('btnDisconnect').disabled = live && !snap.connected && !snap.connecting;
-  setText('btnDisconnect', live ? '연결 끊기' : mode === 'sim' ? '시뮬 종료' : '재생 종료');
+  const linked = live && (snap.connected || snap.connecting);
+  $('btnConnect').classList.toggle('hidden-btn', linked);
+  $('btnSim').classList.toggle('hidden-btn', mode === 'sim');
+  $('btnDisconnect').classList.toggle('hidden-btn', live && !linked);
+  setText('btnDisconnect', live ? '연결 끊기' : mode === 'sim' ? '시뮬레이션 끝내기' : '재생 끝내기');
+  // 다음에 누를 단추를 현재 단계에 맞춰 강조한다
+  const next = { IDLE: 'START', RECORDING: 'RETURN', RETURNING: null, ARRIVED: 'START', NO_ROUTE: 'CANCEL' }[snap.phase] || null;
+  document.querySelectorAll('[data-cmd]').forEach((b) => b.classList.toggle('primary', !snap.phaseStale && b.dataset.cmd === next));
   $('btnResetView').disabled = belt.isDefaultView();
 
   belt.applySnapshot(snap, now);
@@ -425,7 +431,12 @@ off.onclick = () => sendCommand('OFF');
 dirRow.appendChild(off);
 
 $('btnSave').onclick = () => {
-  const blob = new Blob([recorder.toJsonl()], { type: 'application/jsonl' });
+  const text = saveText(recorder, replayRecords, replaySource);
+  if (!text) {
+    warn('저장할 녹화가 없습니다. 연결하거나 시뮬레이션을 시작한 뒤 저장하세요');
+    return;
+  }
+  const blob = new Blob([text], { type: 'application/jsonl' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'come-back-home-log.jsonl';
@@ -470,12 +481,18 @@ $('cameraDelay').onchange = (ev) => {
 
 // 큰 화면 전환, 회전, 글꼴 로드로 크기가 바뀌면 3D와 번호표를 다시 맞춘다
 new ResizeObserver(() => belt.resize()).observe($('beltCanvas'));
+new ResizeObserver((es) => {
+  const st = document.querySelector('.stage');
+  if (es[0].contentRect.width < 760) st.setAttribute('data-narrow', '');
+  else st.removeAttribute('data-narrow');
+}).observe(document.querySelector('.stage-view'));
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => belt.resize());
 window.__cbh = {
   store,
   belt,
   MOTOR_NAMES,
   snapshot: () => store.snapshot(performance.now()),
+  send: sendCommand,
 };
 
 belt.resize();

@@ -236,8 +236,9 @@ export function createStore() {
       state.phase = phase.name;
       state.phaseRaw = phase.raw;
       markPhaseFresh();
+      // 새 START만 경로를 비운다. 펌웨어의 복귀 취소("PHASE,RECORDING (복귀 취소)")는 경로를 남긴다.
       if (phase.name === 'RECORDING') {
-        state.steps = [];
+        if (!phase.raw.includes('복귀 취소')) state.steps = [];
         state.guide = null;
       }
       if (phase.name !== 'RETURNING') {
@@ -286,17 +287,21 @@ export function createStore() {
       const bit = 1 << i;
       let on = false;
       let afterglow = false;
+      let afterglowLeft = 0;
       if (reportOk && last) {
         on = !!(last.mask & bit);
         if (!on) {
+          // 잔광은 OFF 보고가 들어온 시각부터 150ms. 마지막 ON 뒤 가장 이른 OFF 보고를 기준으로 한다.
+          let offAt = null;
           for (let h = state.hapHistory.length - 1; h >= 0; h--) {
             const ev = state.hapHistory[h];
             if (ev.mask & bit) {
-              afterglow = now - ev.recvAt <= AFTERGLOW_MS;
+              if (offAt != null) afterglowLeft = Math.max(0, AFTERGLOW_MS - (now - offAt));
               break;
             }
-            if (now - ev.recvAt > AFTERGLOW_MS) break;
+            offAt = ev.recvAt;
           }
+          afterglow = afterglowLeft > 0;
         }
       }
       const pendingMotor =
@@ -308,6 +313,7 @@ export function createStore() {
         name: MOTOR_NAMES[i],
         on,
         afterglow,
+        afterglowLeft,
         pending: !!pendingMotor && !on,
         pendingState,
         mismatch: mismatch && state.guide && state.guide.dir === i,

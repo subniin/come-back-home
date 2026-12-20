@@ -70,6 +70,7 @@ GPS는 센싱 앱이 CSV에만 남기고 BLE로는 보내지 않는다. 실내�
 3D 벨트(`dashboard-web/assets/belt.glb`)는 Blender 4.5로 다시 만들 수 있다.
 `"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe" --background --python dashboard-web/model/build_belt.py`
 실물 사진·도면이 없어 문서의 부품 정보로 만든 모델이며, 실물과 다를 수 있다.
+화면은 기기 이름이 아니라 화면 크기와 가로세로 비율로 배치가 바뀐다(휴대폰 세로·가로, 태블릿, 노트북~4K). 큰 화면 모드는 가로로 넓은 화면에서 스크롤 없이 한 화면에 들어간다.
 글꼴 Pretendard(SIL OFL)와 three.js(MIT) 로더는 `dashboard-web/fonts`, `vendor`에 로컬로 들어 있다.
 
 ## 3. 구성

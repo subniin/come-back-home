@@ -152,7 +152,9 @@ export function createSimulator(onLine) {
   let dirOffUntil = 0;
   let arrivedStep = -1;
   let arrivedUntil = 0;
-  let blockedUntil = 0;
+  let blockSeq = null; // 차단 패턴: [마스크, 길이ms] 목록. 끝나면 경로 없음으로 넘어간다
+  let blockIdx = 0;
+  let blockUntil = 0;
   let noRouteOnUntil = 0;
   let noRouteOffUntil = 0;
   let confirmUntil = 0;
@@ -198,9 +200,16 @@ export function createSimulator(onLine) {
           arrivedUntil = tMs + 90;
         }
       }
-    } else if (blockedUntil) {
-      if (tMs >= blockedUntil) {
-        blockedUntil = 0;
+    } else if (blockSeq) {
+      if (tMs >= blockUntil) {
+        blockIdx++;
+        if (blockIdx < blockSeq.length) {
+          setMask(blockSeq[blockIdx][0], nowPerf);
+          blockUntil = tMs + blockSeq[blockIdx][1];
+          timer = setTimeout(tickOnce, 50);
+          return;
+        }
+        blockSeq = null;
         phase = 'NO_ROUTE';
         emit('PHASE,NO_ROUTE - 복귀 가능한 경로 없음, 구조 요청 필요');
         noRouteOnUntil = tMs + 800;
@@ -263,6 +272,7 @@ export function createSimulator(onLine) {
       y = 0;
       path.length = 0;
       retrace = [];
+      blockSeq = null;
       emit('COMEBACK HOME ready. SIM');
       hap(performance.now());
       tickOnce();
@@ -304,10 +314,12 @@ export function createSimulator(onLine) {
         return;
       }
       if (/^CANCEL$/i.test(c)) {
+        // 펌웨어와 같이 복귀·경로 없음·도착에서만 받는다
+        if (phase !== 'RETURNING' && phase !== 'NO_ROUTE' && phase !== 'ARRIVED') return;
         phase = path.length ? 'RECORDING' : 'IDLE';
         dirMotor = -1;
         arrivedStep = -1;
-        blockedUntil = 0;
+        blockSeq = null;
         emit(`PHASE,${phase} (복귀 취소)`);
         startConfirm(nowPerf);
         return;
@@ -316,16 +328,10 @@ export function createSimulator(onLine) {
         if (phase !== 'RETURNING') return;
         dirMotor = -1;
         emit('BLOCK,manual,edge=0-1,retrace blocked');
+        blockSeq = [[0x44, 150], [0, 150], [0x44, 150], [0, 150]];
+        blockIdx = 0;
+        blockUntil = tMs + 150;
         setMask(0x44, nowPerf);
-        blockedUntil = tMs + 150;
-        setTimeout(() => {
-          if (!running) return;
-          setMask(0, performance.now());
-          setTimeout(() => {
-            if (!running) return;
-            setMask(0x44, performance.now());
-          }, 150);
-        }, 150);
         return;
       }
       const dir = /^DIR\s+([0-7])$/i.exec(c);
@@ -385,4 +391,13 @@ export function createSimulator(onLine) {
       emit(`ERR,unknown command: ${c}`);
     },
   };
+}
+
+/** 저장할 JSONL. 재생 중에는 recorder가 비어 있으므로 재생 중인 기록을 저장한다. 없으면 null. */
+export function saveText(recorder, replayRecords, replaySource) {
+  if (recorder.records.length) return recorder.toJsonl();
+  if (replayRecords.length && (replaySource === 'live' || replaySource === 'sim')) {
+    return encodeJsonl([{ source: replaySource }, ...replayRecords]);
+  }
+  return null;
 }
