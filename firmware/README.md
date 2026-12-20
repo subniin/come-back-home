@@ -18,7 +18,7 @@ ComebackHome/
 ├─ test/step_heading_test.cpp  걸음 헤딩 평균 테스트
 └─ docs/haptic_spec.md (저장소 루트의 docs/)     햅틱 신호 체계 (다른 팀 공유용)
 ```
-VS Code(PlatformIO)는 폴더를 열고 빌드하면 되고, 보드는 *ESP32 Dev Module*이다. 저장소에는 Arduino IDE용 .ino가 없다.
+VS Code(PlatformIO)는 폴더를 열고 빌드하면 되고, 보드는 *ESP32 Dev Module*이다. `firmware.ino`는 빈 파일이다. 실제 진입점은 `src/main.cpp`다. BLE만 따로 확인할 때는 `tools/ble_link_test/ble_link_test.ino`를 Arduino IDE로 올린다.
 
 ## 범위
 이 펌웨어는 **PDR 경로 기록 + 백트래킹 복귀 안내**만 담당한다. 실외 GPS 안내, ToF 장애물 자동 차단, 원격 조종 모드(`SIG`, `AUTO`), 연결 끊김 시 자율 모드, 사전 지도(`MAP`), 햅틱 인지 실험 모드(`TEST`)는 범위에서 제외했다.
@@ -61,7 +61,7 @@ g++ -std=c++17 -I../src step_heading_test.cpp -o step_heading && ./step_heading
 ## 팀원과 맞춰야 할 것
 - **센서/앱 담당:** 폰 앱이 BLE로 `IMU <accG> <headDeg>`를 50Hz로 보내면 된다. ESP32에 센서를 직접 달 경우에는 `src/main.cpp`의 `readImu`를 채운다. 헤딩은 0~360° 시계방향이다. 센싱 앱은 폰 자세와 무관한 정면 헤딩을 쓰고, 시작 약 2초 동안 자북에 맞춘 뒤 `GAME_ROTATION_VECTOR`를 유지한다.
 - **하드웨어 담당:** `MOTOR_PINS` 핀 번호를 맞춰야 한다. 모터는 드라이버를 거쳐 연결해야 하며, 전체 진동(STOP, NO_ROUTE) 신호에서는 8개가 동시에 켜지므로 전류 용량을 확인해야 한다.
-- **앱 담당:** 펌웨어가 받는 명령은 `START`, `RETURN`, `CANCEL`, `MARK`, `BLOCK`, `DIR`, `OFF`, `SNAP`, `SIM`, `SELFTEST`, `STATUS`, `DUMP`, `TRACK`뿐이다. 그 밖의 명령(`ENV`, `AUTO`, `SIG` 등)은 `ERR,unknown command`로 응답한다.
+- **앱 담당:** 펌웨어가 받는 줄은 `IMU`와 명령 `HELP`, `START`, `RETURN`, `CANCEL`, `MARK`, `BLOCK`, `DIR`, `OFF`, `SNAP`, `SIM`, `SELFTEST`, `STATUS`, `DUMP`, `TRACK`이다. 그 밖의 명령(`ENV`, `AUTO`, `SIG` 등)은 `ERR,unknown command`로 응답한다. 대시보드 앱은 아직 `ENV IN` / `ENV OUT` / `AUTO`를 보낸다. 실내외 전환은 허리 스위치 3번 또는 BOOT 길게 누르기로만 된다. 통신 줄 형식은 저장소 `docs/protocol.md`를 본다.
 
 ## 한계
 - PDR은 걸을수록 오차가 쌓인다. 50m 정도까지는 현실적인 범위지만, 그 이상은 UWB 같은 보정 수단이 필요하다.

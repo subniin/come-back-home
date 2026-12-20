@@ -56,7 +56,9 @@ flowchart LR
 ```
 
 GPS는 센싱 앱이 CSV에만 남기고 BLE로는 보내지 않는다. 실내↔실외 전환은 모드 값만
-바꾸고, 안내는 두 모드 모두 PDR 되짚기다.
+바꾸고, 안내는 두 모드 모두 PDR 되짚기다. 전환은 허리 스위치 3번 또는 BOOT 길게
+누르기로 한다. 대시보드의 `ENV IN` / `ENV OUT`은 현재 펌웨어가 받지 않는다.
+통신 줄 형식은 [docs/protocol.md](docs/protocol.md)를 본다.
 
 ## 3. 구성
 
@@ -69,6 +71,7 @@ come-back-home/
 ├─ firmware/
 │  ├─ src/core/   경로 기록, 백트래킹, 햅틱 알고리즘 (Arduino 무의존, PC 테스트 가능)
 │  ├─ src/main.cpp  BLE, 모터 핀, 스위치 등 하드웨어 연결부
+│  ├─ firmware.ino  빈 파일. 실제 진입점은 src/main.cpp
 │  └─ test/       PC 시뮬레이션 테스트
 ├─ docs/          통신 규약(protocol.md), 햅틱 신호 체계(haptic_spec.md)
 └─ TIMELINE.md    시행착오 기록

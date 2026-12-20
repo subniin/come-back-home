@@ -1,7 +1,7 @@
 # 허리 8채널 햅틱 신호 체계 v0.1 (Come Back Home)
 
 > 멘토링 반영: **다른 팀이나 사례에서 재사용할 수 있게** 신호를 하드웨어와 분리해 표로 정리함.
-> 구현은 `src/core/haptic.h/.cpp` 하나로 끝나며, 모터 ON/OFF 함수만 넘기면 어떤 보드나 드라이버에서도 동작함.
+> 구현은 `firmware/src/core/haptic.h/.cpp` 하나로 끝나며, 모터 ON/OFF 함수만 넘기면 어떤 보드나 드라이버에서도 동작함. 현재 코드 기준은 `main`이다.
 
 ## 1. 설계 원칙
 1. **세기(PWM)는 쓰지 않는다.** 사람마다, 옷 두께에 따라 세기 인지가 달라서 구분 근거로 쓰기 어렵다. 그래서 신호는 *위치·개수·리듬* 세 가지로만 구분한다.
@@ -53,4 +53,4 @@ belt.setBackground(chh::Signal::DIRECTION, 2);  // 오른쪽으로
 belt.playOnce(chh::Signal::BLOCKED);
 loop: belt.tick(millis());
 ```
-모터 개수가 다른 벨트에 쓰려면 `cfg::MOTOR_COUNT`와 `geo.h`의 `sectorOf` 분할 각도(45°)를 함께 바꾸면 된다.
+모터 개수가 다른 벨트에 쓰려면 `firmware/src/core/config.h`의 `cfg::MOTOR_COUNT`와 `geo.h`의 `sectorOf` 분할 각도(45°)를 함께 바꾸면 된다. 현재 값은 `MOTOR_COUNT = 8`이다.
