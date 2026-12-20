@@ -1,3 +1,4 @@
+import { createBanner } from './banner.js';
 import { createBleLink } from './ble.js';
 import { createBelt3d } from './belt3d.js';
 import { createPlayer, createRecorder, createSimulator, readRecording } from './replay.js';
@@ -16,7 +17,7 @@ let player = null;
 let sim = null;
 let replayRecords = [];
 let replaySource = 'unknown';
-let stickyWarn = '';
+const banner = createBanner();
 
 const ble = createBleLink({
   onLine(line, recvAt) {
@@ -27,6 +28,11 @@ const ble = createBleLink({
   onStatus(text) {
     document.getElementById('connChip').textContent = text;
     if (text === '연결됨') {
+      // 다른 모드로 넘어간 뒤 늦게 끝난 연결은 받지 않는다.
+      if (store.state.mode !== 'live') {
+        ble.disconnect();
+        return;
+      }
       const id = ble.deviceId;
       const same = !!(id && store.state.deviceId && id === store.state.deviceId);
       const keepPhase = same && store.state.hadConnected;
@@ -35,7 +41,7 @@ const ble = createBleLink({
       store.onConnect({ deviceId: id, keepPhase });
       recorder.setSource('live');
     }
-    if (text === '끊김' || text === '해제') store.onDisconnect();
+    if ((text === '끊김' || text === '해제') && store.state.mode === 'live') store.onDisconnect();
     if (text === '재연결 중' || text === '연결 중') store.onConnecting();
   },
   onWriteError(err) {
@@ -50,10 +56,14 @@ function setMode(mode) {
   if (mode === 'live' || mode === 'sim') recorder.setSource(mode);
 }
 
-function feedLocal(line) {
-  const now = performance.now();
-  if (store.state.mode === 'sim') recorder.add(line, now);
-  store.onLine(line, now);
+/** 시뮬레이터·재생기 줄은 자기 모드일 때만 store로 들어간다. live store에는 BLE 줄만. */
+function feedFrom(source) {
+  return (line) => {
+    if (store.state.mode !== source) return;
+    const now = performance.now();
+    if (source === 'sim') recorder.add(line, now);
+    store.onLine(line, now);
+  };
 }
 
 async function sendCommand(cmd) {
@@ -73,9 +83,7 @@ async function sendCommand(cmd) {
 }
 
 function warn(text) {
-  stickyWarn = text || '';
-  warnBanner.textContent = stickyWarn;
-  warnBanner.classList.toggle('hidden', !stickyWarn);
+  banner.flash(text, performance.now());
 }
 
 function phaseLabel(name) {
@@ -230,7 +238,11 @@ function render() {
     : '켜짐: 없음';
   document.getElementById('estLabel').textContent = `추정 라벨: ${snap.estimated.text}`;
   document.getElementById('guideMeta').textContent = snap.guide
-    ? `경유점 ${snap.guide.wp} · 남은 ${snap.guide.remain.toFixed(1)} m · 방향 ${snap.guide.dir}`
+    ? [
+        snap.guide.wp != null ? `경유점 ${snap.guide.wp}` : null,
+        snap.guide.remain != null ? `남은 ${snap.guide.remain.toFixed(1)} m` : null,
+        `방향 ${snap.guide.dir}`,
+      ].filter(Boolean).join(' · ')
     : '경유점 · 남은 거리 없음';
 
   let warning = '';
@@ -240,10 +252,9 @@ function render() {
   else if (snap.stale && snap.mode === 'live' && snap.connected) warning = `보고가 오래됐습니다. ${snap.freshnessText}`;
   else if (snap.mismatch) warning = '불일치: 복귀 안내 방향이 HAP에서 확인되지 않습니다.';
   else if (snap.mode === 'live' && snap.pendingState === 'timeout') warning = '무응답: 명령 후 HAP 보고가 없습니다.';
-  if (!stickyWarn) {
-    warnBanner.textContent = warning;
-    warnBanner.classList.toggle('hidden', !warning);
-  }
+  const shown = banner.pick(warning, now);
+  warnBanner.textContent = shown;
+  warnBanner.classList.toggle('hidden', !shown);
 
   belt.applySnapshot(snap);
   belt.render();
@@ -265,6 +276,7 @@ function stopReplay() {
 }
 
 document.getElementById('btnConnect').onclick = async () => {
+  if (store.state.mode === 'live' && (ble.busy || ble.connected)) return;
   const leavingLocal = store.state.mode !== 'live';
   stopSim();
   stopReplay();
@@ -280,6 +292,7 @@ document.getElementById('btnConnect').onclick = async () => {
   recorder.setSource('live');
   try {
     await ble.connect();
+    if (store.state.mode === 'live' && !ble.connected && !ble.busy) store.onDisconnect();
   } catch (err) {
     store.onDisconnect();
     warn(err.message || String(err));
@@ -296,7 +309,7 @@ document.getElementById('btnSim').onclick = () => {
   setMode('sim');
   store.onConnect();
   recorder.setSource('sim');
-  sim = createSimulator(feedLocal);
+  sim = createSimulator(feedFrom('sim'));
   sim.start();
 };
 document.getElementById('btnPresent').onclick = () => {
@@ -347,8 +360,7 @@ document.getElementById('replayFile').onchange = async (ev) => {
   }
   replayRecords = loaded.records;
   replaySource = loaded.source;
-  stickyWarn = '';
-  warnBanner.classList.add('hidden');
+  banner.clear();
 };
 document.getElementById('btnReplay').onclick = () => {
   if (!replayRecords.length) {
@@ -360,7 +372,7 @@ document.getElementById('btnReplay').onclick = () => {
   setMode('replay');
   store.setReplaySource(replaySource);
   store.onConnect();
-  player = createPlayer(replayRecords, feedLocal);
+  player = createPlayer(replayRecords, feedFrom('replay'));
   player.start();
 };
 document.getElementById('btnReplayStop').onclick = () => {

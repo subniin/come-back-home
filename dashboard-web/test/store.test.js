@@ -151,3 +151,23 @@ test('SIM and REPLAY do not show RTT or command pending', () => {
   assert.equal(snap.pendingState, null);
   assert.equal(snap.showRtt, false);
 });
+
+test('D: guide recovered from STATUS has unknown wp/remain, not -1/0', () => {
+  const store = createStore();
+  store.onConnect({});
+  store.onLine('STATUS,phase=RETURNING,guide=3', 100);
+  assert.deepEqual(store.state.guide, { dir: 3, wp: null, remain: null });
+  store.onLine('GUIDE,dir=3,wp=-1,remain=-1.0m', 200);
+  assert.deepEqual(store.state.guide, { dir: 3, wp: null, remain: null });
+  store.onLine('GUIDE,dir=3,wp=2,remain=4.5m', 300);
+  assert.deepEqual(store.state.guide, { dir: 3, wp: 2, remain: 4.5 });
+});
+
+test('D: STATUS arriving right after connect is not marked as a previous phase', () => {
+  const store = createStore();
+  store.onConnect({ deviceId: 'a' });
+  store.onDisconnect();
+  store.onConnect({ deviceId: 'a', keepPhase: true });
+  store.onLine('STATUS,phase=RECORDING', 100);
+  assert.equal(store.snapshot(150).phaseStale, false);
+});

@@ -206,7 +206,8 @@ export function createStore() {
 
     const guide = parseGuide(line);
     if (guide) {
-      state.guide = guide;
+      // 알 수 없는 경유점·거리(-1)는 null로 둔다. 화면에 0이나 -1로 보이지 않게.
+      state.guide = { dir: guide.dir, wp: guide.wp >= 0 ? guide.wp : null, remain: guide.remain >= 0 ? guide.remain : null };
       state.sawGuideBit = false;
       state.mismatchSince = recvAt;
       markPhaseFresh();
@@ -220,7 +221,7 @@ export function createStore() {
       if (status.phase === 'RETURNING' && status.guideDir != null && status.guideDir >= 0 && status.guideDir <= 7) {
         state.guide = state.guide && state.guide.dir === status.guideDir
           ? state.guide
-          : { dir: status.guideDir, wp: -1, remain: 0 };
+          : { dir: status.guideDir, wp: null, remain: null };
       } else if (status.phase !== 'RETURNING') {
         state.guide = null;
         state.mismatchSince = null;
