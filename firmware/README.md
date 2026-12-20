@@ -11,10 +11,11 @@ ComebackHome/
 │   ├─ haptic.*            8채널 햅틱 신호 체계 (docs/haptic_spec.md (저장소 루트의 docs/))
 │   ├─ path_graph.*        경로 그래프 + 기록기 (지나온 노드 순서 trail)
 │   ├─ return_guide.*      복귀 안내 (trail 역순 되짚기)
-│   ├─ step_detector.h     간단한 걸음 검출
+│   ├─ step_detector.h     간단한 걸음 검출, 걸음 헤딩 평균
 │   ├─ pdr_selftest.*      SELFTEST 명령: 걸음 데이터 변수로 백트래킹 알고리즘만 확인
 │   └─ controller.*        단계 관리(기록→복귀→도착), 버튼·명령어 처리
 ├─ test/sim_test.cpp       PC 시뮬레이션 테스트 (백트래킹 시나리오는 SELFTEST와 공유)
+├─ test/step_heading_test.cpp  걸음 헤딩 평균 테스트
 └─ docs/haptic_spec.md (저장소 루트의 docs/)     햅틱 신호 체계 (다른 팀 공유용)
 ```
 VS Code(PlatformIO)는 폴더를 열고 빌드하면 되고, 보드는 *ESP32 Dev Module*이다. 저장소에는 Arduino IDE용 .ino가 없다.
@@ -28,7 +29,7 @@ VS Code(PlatformIO)는 폴더를 열고 빌드하면 되고, 보드는 *ESP32 De
 - **실내↔실외 전환:** 모드 값만 바뀐다(`ENV,INDOOR/OUTDOOR` 로그, 정면 모터 짧게 1번). 실외 GPS 안내를 제외했으므로 안내 방식은 두 모드 모두 PDR 되짚기다.
 
 ## 알고리즘 요약
-1. **기록:** 걸음마다 `x += 보폭·sin(헤딩)`, `y += 보폭·cos(헤딩)`로 위치를 갱신한다. 35° 이상 꺾인 상태가 2걸음 연속 이어지면 꺾인 지점을 노드로 저장한다. 직선 구간에서도 8m마다 노드를 하나씩 둔다.
+1. **기록:** 걸음마다 `x += 보폭·sin(헤딩)`, `y += 보폭·cos(헤딩)`로 위치를 갱신한다. 경로 기록에는 직전 2걸음 헤딩의 원형 평균을 쓴다. 35° 이상 꺾인 상태가 2걸음 연속 이어지면 꺾인 지점을 노드로 저장한다. 직선 구간에서도 8m마다 노드를 하나씩 둔다.
 2. **순서 기록:** 노드를 지날 때마다 그 번호를 지나온 순서대로 쌓는다(trail). 이미 저장된 노드에서 1.5m 이내로 다시 오면 새 노드를 만들지 않고 기존 노드 번호를 다시 쌓는다.
 3. **복귀(백트래킹):** trail을 역순으로 뒤집어 지나온 길을 그대로 되짚는다. 막다른 길에 들어갔다 나온 구간도 그대로 다시 지나가며, 되짚는 도중 출발 노드에 닿으면 거기서 끝난다. 다음 지점 방향과 내 헤딩의 차이를 모터 번호(0~7)로 바꿔 진동을 준다. 지점은 순서대로만 통과 처리한다.
 4. **차단:** `BLOCK` 명령이 오면 지금 가던 간선을 막힌 것으로 표시하고, 다른 길은 찾지 않고 바로 `NO_ROUTE` 신호를 준다(그 자리에서 대기·구조 요청).
@@ -54,10 +55,11 @@ DUMP                  ← 노드/간선/경로 CSV (실제 경로와 비교·시
 ```
 cd test
 g++ -std=c++17 -O2 -I../src/core sim_test.cpp ../src/core/*.cpp -o sim && ./sim   # -v: 자세한 로그
+g++ -std=c++17 -I../src step_heading_test.cpp -o step_heading && ./step_heading
 ```
 
 ## 팀원과 맞춰야 할 것
-- **센서/앱 담당:** 폰 앱이 BLE로 `IMU <accG> <headDeg>`를 50Hz로 보내면 된다. ESP32에 센서를 직접 달 경우에는 `src/main.cpp`의 `readImu`를 채운다. 헤딩은 0~360° 시계방향이고, 실내에서는 지자기보다 자이로 기반 헤딩을 권장한다.
+- **센서/앱 담당:** 폰 앱이 BLE로 `IMU <accG> <headDeg>`를 50Hz로 보내면 된다. ESP32에 센서를 직접 달 경우에는 `src/main.cpp`의 `readImu`를 채운다. 헤딩은 0~360° 시계방향이다. 센싱 앱은 폰 자세와 무관한 정면 헤딩을 쓰고, 시작 약 2초 동안 자북에 맞춘 뒤 `GAME_ROTATION_VECTOR`를 유지한다.
 - **하드웨어 담당:** `MOTOR_PINS` 핀 번호를 맞춰야 한다. 모터는 드라이버를 거쳐 연결해야 하며, 전체 진동(STOP, NO_ROUTE) 신호에서는 8개가 동시에 켜지므로 전류 용량을 확인해야 한다.
 - **앱 담당:** 펌웨어가 받는 명령은 `START`, `RETURN`, `CANCEL`, `MARK`, `BLOCK`, `DIR`, `OFF`, `SNAP`, `SIM`, `SELFTEST`, `STATUS`, `DUMP`, `TRACK`뿐이다. 그 밖의 명령(`ENV`, `AUTO`, `SIG` 등)은 `ERR,unknown command`로 응답한다.
 
