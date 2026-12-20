@@ -60,6 +60,13 @@ GPS는 센싱 앱이 CSV에만 남기고 BLE로는 보내지 않는다. 실내�
 누르기로 한다. 대시보드의 `ENV IN` / `ENV OUT`은 현재 펌웨어가 받지 않는다.
 통신 줄 형식은 [docs/protocol.md](docs/protocol.md)를 본다.
 
+발표용 웹 대시보드는 `dashboard-web/`에 있다. 저장소 루트에서
+`python -m http.server 8000`을 실행한 뒤 Chrome/Edge로
+`http://localhost:8000/dashboard-web/`를 연다. 보드 없이 화면을 보려면 **SIM 시작**을
+누른다. 빨간 점등은 벨트가 보낸 `HAP` 마스크만 쓰며, GPIO 출력 보고이지 실제 진동의
+증거는 아니다. iOS Safari는 Web Bluetooth가 없어 Bluefy 같은 브라우저가 필요하고,
+폰에서 열려면 HTTPS가 필요하다.
+
 ## 3. 구성
 
 ```
@@ -85,6 +92,7 @@ come-back-home/
 - 펌웨어 알고리즘은 PC에서 시뮬레이션 테스트를 돌린다
   (`firmware/test/sim_test.cpp`)
 - 걸음 헤딩 평균은 `firmware/test/step_heading_test.cpp`로 확인한다
+- 웹 대시보드 파서·상태 테스트는 `dashboard-web`에서 `node --test`로 돌린다
 - `SELFTEST` 명령으로 ㄱ자, 막다른 길, 순환로+차단, 외길+차단 걸음 데이터를
   알고리즘에 넣어 PASS/FAIL을 확인한다. 헤딩 노이즈도 바꿔 넣을 수 있다
 - 모터 배선은 `DIR 0~7` / `OFF`로 한 방향씩 확인할 수 있다

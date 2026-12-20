@@ -1,0 +1,324 @@
+import { createBleLink } from './ble.js';
+import { createBelt3d } from './belt3d.js';
+import { createPlayer, createRecorder, createSimulator, parseJsonl } from './replay.js';
+import { createStore, MOTOR_NAMES } from './store.js';
+
+const store = createStore();
+const recorder = createRecorder();
+const belt = createBelt3d(document.getElementById('beltCanvas'));
+const timeline = document.getElementById('timeline');
+const pathCanvas = document.getElementById('pathCanvas');
+const motorList = document.getElementById('motorList');
+const logView = document.getElementById('logView');
+const warnBanner = document.getElementById('warnBanner');
+
+let player = null;
+let sim = null;
+let replayRecords = [];
+
+const ble = createBleLink({
+  onLine(line, recvAt) {
+    if (store.state.mode !== 'live') return;
+    recorder.add(line, recvAt);
+    store.onLine(line, recvAt);
+  },
+  onStatus(text) {
+    document.getElementById('connChip').textContent = text;
+    if (text === '연결됨') store.onConnect();
+    if (text === '끊김' || text === '해제') store.onDisconnect();
+    if (text === '재연결 중' || text === '연결 중') store.onConnecting();
+  },
+});
+
+function setMode(mode) {
+  store.setMode(mode);
+  store.resetSession();
+  recorder.reset();
+}
+
+function feedLocal(line) {
+  const now = performance.now();
+  recorder.add(line, now);
+  store.onLine(line, now);
+}
+
+async function sendCommand(cmd) {
+  const now = performance.now();
+  store.noteCommand(cmd, now);
+  if (store.state.mode === 'sim' && sim) {
+    sim.command(cmd);
+    return;
+  }
+  if (store.state.mode !== 'live') return;
+  const ok = await ble.send(cmd);
+  if (!ok) warn('ESP32에 연결되지 않았습니다');
+}
+
+function warn(text) {
+  warnBanner.textContent = text;
+  warnBanner.classList.toggle('hidden', !text);
+}
+
+function phaseLabel(name) {
+  return { RECORDING: '기록 중', RETURNING: '복귀 중', ARRIVED: '도착', NO_ROUTE: '경로 없음' }[name] || '대기';
+}
+
+function drawTimeline(snap) {
+  const ctx = timeline.getContext('2d');
+  const w = timeline.clientWidth;
+  const h = timeline.clientHeight;
+  timeline.width = w;
+  timeline.height = h;
+  ctx.fillStyle = '#0b1014';
+  ctx.fillRect(0, 0, w, h);
+  const now = performance.now();
+  const left = 36;
+  ctx.font = '12px sans-serif';
+  for (let i = 0; i < 8; i++) {
+    const y = 8 + i * ((h - 16) / 8);
+    ctx.fillStyle = '#9ca3af';
+    ctx.fillText(String(i), 8, y + 12);
+    ctx.strokeStyle = '#243140';
+    ctx.strokeRect(left, y, w - left - 8, 14);
+  }
+  if (!snap.reportOk && snap.hapHistory.length === 0) return;
+  const hist = snap.hapHistory;
+  for (let i = 0; i < hist.length; i++) {
+    const a = hist[i];
+    const b = hist[i + 1] || { recvAt: now, mask: a.mask };
+    const x1 = left + ((a.recvAt - (now - 5000)) / 5000) * (w - left - 8);
+    const x2 = left + ((b.recvAt - (now - 5000)) / 5000) * (w - left - 8);
+    for (let m = 0; m < 8; m++) {
+      if (a.mask & (1 << m)) {
+        const y = 8 + m * ((h - 16) / 8);
+        ctx.fillStyle = snap.stale ? '#6b7280' : '#ff3b30';
+        ctx.fillRect(Math.max(left, x1), y, Math.max(2, x2 - x1), 14);
+      }
+    }
+  }
+}
+
+function drawPath(snap) {
+  const ctx = pathCanvas.getContext('2d');
+  const w = pathCanvas.clientWidth;
+  const h = pathCanvas.clientHeight;
+  pathCanvas.width = w;
+  pathCanvas.height = h;
+  ctx.fillStyle = '#0b1014';
+  ctx.fillRect(0, 0, w, h);
+  const pts = snap.steps;
+  if (pts.length) {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of pts) {
+      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+    }
+    const spanX = Math.max(maxX - minX, 5);
+    const spanY = Math.max(maxY - minY, 5);
+    const pad = 24;
+    const scale = Math.min((w - 2 * pad) / spanX, (h - 2 * pad) / spanY);
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    ctx.strokeStyle = '#e5e7eb';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      const x = w / 2 + (p.x - cx) * scale;
+      const y = h / 2 - (p.y - cy) * scale;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    const last = pts[pts.length - 1];
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(w / 2 + (last.x - cx) * scale, h / 2 - (last.y - cy) * scale, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (snap.guide && snap.guide.dir >= 0 && snap.guide.dir <= 7) {
+    const cx = w - 36;
+    const cy = 36;
+    const r = 22;
+    const rad = (snap.guide.dir * 45 * Math.PI) / 180;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rad);
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.moveTo(0, -r);
+    ctx.lineTo(r * 0.55, r * 0.6);
+    ctx.lineTo(0, r * 0.25);
+    ctx.lineTo(-r * 0.55, r * 0.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = '#c5ced6';
+    ctx.font = '12px sans-serif';
+    ctx.fillText('몸 기준', w - 78, 68);
+  }
+}
+
+function renderMotors(snap) {
+  motorList.innerHTML = snap.motors.map((m) => {
+    const cls = [
+      m.stale ? 'stale' : m.on ? 'on' : 'off',
+      m.pending ? (m.pendingState === 'timeout' ? 'timeout' : 'pending') : '',
+    ].join(' ');
+    const state = m.stale ? '오래됨/회색' : m.on ? 'ON 켜짐' : m.afterglow ? '잔광' : 'OFF 꺼짐';
+    const extra = m.pending ? (m.pendingState === 'timeout' ? ' · 무응답' : ' · 명령 대기') : '';
+    const mis = m.mismatch ? ' · 불일치' : '';
+    return `<li class="${cls}"><b>${m.id} ${m.name}</b><br>${state}${extra}${mis}</li>`;
+  }).join('');
+}
+
+function render() {
+  const now = performance.now();
+  const snap = store.snapshot(now);
+  const badge = document.getElementById('sourceBadge');
+  badge.className = `badge ${snap.badge.id.toLowerCase()}`;
+  document.getElementById('badgeLabel').textContent = snap.badge.label;
+  document.getElementById('badgeNote').textContent = snap.badge.note;
+
+  if (store.state.mode === 'live') {
+    document.getElementById('connChip').textContent = snap.connected
+      ? '연결됨'
+      : snap.connecting
+        ? '재연결 중'
+        : '연결 안 됨';
+  } else if (store.state.mode === 'sim') {
+    document.getElementById('connChip').textContent = 'SIM · 벨트 없음';
+  } else {
+    document.getElementById('connChip').textContent = 'REPLAY · 벨트 없음';
+  }
+  document.getElementById('freshChip').textContent = snap.freshnessText;
+  document.getElementById('rttChip').textContent = snap.rttCount
+    ? `RTT 중앙 ${snap.rttMedian.toFixed(0)} ms · 최대 ${snap.rttMax.toFixed(0)} ms · 편도 추정 ${(snap.rttMedian / 2).toFixed(0)} ms`
+    : 'RTT 없음';
+  document.getElementById('phaseChip').textContent = `${phaseLabel(snap.phase)} · ${snap.phase}`;
+  document.getElementById('estLabel').textContent = `추정 라벨: ${snap.estimated.text}`;
+  document.getElementById('guideMeta').textContent = snap.guide
+    ? `경유점 ${snap.guide.wp} · 남은 ${snap.guide.remain.toFixed(1)} m · 방향 ${snap.guide.dir}`
+    : '경유점 · 남은 거리 없음';
+
+  let warning = '';
+  if (snap.noHap) warning = 'HAP 미지원(구 펌웨어). 명령으로 모터를 칠하지 않습니다.';
+  else if (snap.stale) warning = `보고가 오래됐거나 연결이 끊겼습니다. ${snap.freshnessText}`;
+  else if (snap.mismatch) warning = '불일치: 복귀 안내 방향이 HAP에서 확인되지 않습니다.';
+  else if (snap.pendingState === 'timeout') warning = '무응답: 명령 후 HAP 보고가 없습니다.';
+  warn(warning);
+
+  belt.applySnapshot(snap);
+  belt.render();
+  drawTimeline(snap);
+  drawPath(snap);
+  renderMotors(snap);
+  logView.textContent = snap.log.join('\n');
+  requestAnimationFrame(render);
+}
+
+function stopSim() {
+  if (sim) sim.stop();
+  sim = null;
+}
+
+function stopReplay() {
+  if (player) player.stop();
+  player = null;
+}
+
+document.getElementById('btnConnect').onclick = async () => {
+  stopSim();
+  stopReplay();
+  setMode('live');
+  try {
+    await ble.connect();
+  } catch (err) {
+    warn(err.message || String(err));
+  }
+};
+document.getElementById('btnDisconnect').onclick = async () => {
+  await ble.disconnect();
+  store.onDisconnect();
+};
+document.getElementById('btnSim').onclick = () => {
+  stopReplay();
+  stopSim();
+  ble.disconnect();
+  setMode('sim');
+  store.onConnect();
+  sim = createSimulator(feedLocal);
+  sim.start();
+};
+document.getElementById('btnPresent').onclick = () => {
+  document.body.classList.toggle('present');
+};
+document.querySelectorAll('[data-cmd]').forEach((btn) => {
+  btn.onclick = () => sendCommand(btn.getAttribute('data-cmd'));
+});
+document.getElementById('btnSimStep').onclick = () => {
+  const h = document.getElementById('simHead').value || '0';
+  const n = document.getElementById('simN').value || '1';
+  sendCommand(`SIM STEP ${h} ${n}`);
+};
+document.getElementById('btnSimHead').onclick = () => {
+  const h = document.getElementById('simHead').value || '0';
+  sendCommand(`SIM HEAD ${h}`);
+};
+const dirRow = document.getElementById('dirRow');
+for (let i = 0; i < 8; i++) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = `DIR ${i}`;
+  b.onclick = () => sendCommand(`DIR ${i}`);
+  dirRow.appendChild(b);
+}
+const off = document.createElement('button');
+off.type = 'button';
+off.textContent = 'OFF';
+off.onclick = () => sendCommand('OFF');
+dirRow.appendChild(off);
+
+document.getElementById('btnSave').onclick = () => {
+  const blob = new Blob([recorder.toJsonl()], { type: 'application/jsonl' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'come-back-home-log.jsonl';
+  a.click();
+};
+document.getElementById('replayFile').onchange = async (ev) => {
+  const file = ev.target.files[0];
+  if (!file) return;
+  replayRecords = parseJsonl(await file.text());
+};
+document.getElementById('btnReplay').onclick = () => {
+  if (!replayRecords.length) {
+    warn('재생할 JSONL이 없습니다');
+    return;
+  }
+  stopSim();
+  ble.disconnect();
+  setMode('replay');
+  store.onConnect();
+  player = createPlayer(replayRecords, feedLocal);
+  player.start();
+};
+document.getElementById('btnReplayStop').onclick = () => {
+  stopReplay();
+};
+document.getElementById('cameraDelay').onchange = (ev) => {
+  const v = ev.target.value === '' ? null : Number(ev.target.value);
+  store.setCameraDelay(Number.isFinite(v) ? v : null);
+  document.getElementById('cameraDelayView').textContent =
+    store.state.cameraDelayMs == null ? '카메라 측정값: 없음' : `카메라 측정값: ${store.state.cameraDelayMs} ms`;
+};
+
+window.addEventListener('resize', () => belt.resize());
+window.__cbh = {
+  store,
+  belt,
+  MOTOR_NAMES,
+  snapshot: () => store.snapshot(performance.now()),
+};
+
+belt.resize();
+render();

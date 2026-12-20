@@ -95,11 +95,13 @@ IMU <accG> <headDeg>
 
 대시보드의 `ENV IN` / `ENV OUT` / `AUTO`는 현재 펌웨어가 받지 않는다. 실내외 전환은 허리 스위치 3번(GPIO 21) 또는 BOOT 버튼 길게 누르기로만 된다. 전환되면 `ENV,INDOOR` 또는 `ENV,OUTDOOR`가 나온다. 모드 값만 바뀌고, 안내는 두 모드 모두 PDR 되짚기다.
 
+웹 대시보드(`dashboard-web/`)는 `START`, `RETURN`, `CANCEL`, `BLOCK`, `DIR 0`~`DIR 7`, `OFF`, `SIM STEP`, `SIM HEAD`, 연결 직후 `TRACK ON`을 보낸다. `ENV`/`AUTO`는 보내지 않는다.
+
 ---
 
 ## 4. ESP32 → 폰
 
-앱이 파싱하는 줄은 `STEP`, `GUIDE`, `PHASE`다. 나머지는 대시보드 수신 로그에 그대로 남는다.
+Android 대시보드가 파싱하는 줄은 `STEP`, `GUIDE`, `PHASE`다. 웹 대시보드는 여기에 `HAP`를 더한다. 나머지는 수신 로그에 그대로 남는다.
 
 | 줄 | 형식 | 언제 |
 |---|---|---|
@@ -110,6 +112,7 @@ IMU <accG> <headDeg>
 | 단계 | `PHASE,NO_ROUTE - 복귀 가능한 경로 없음, 구조 요청 필요` | 경로 없음 |
 | 단계 | `PHASE,<IDLE\|RECORDING> (복귀 취소)` | `CANCEL` |
 | 안내 | `GUIDE,dir=<0-7>,wp=<node>,remain=<m>m` | 복귀 중 모터 방향이 바뀔 때 |
+| 햅틱 보고 | `HAP,<t_ms>,<mask 2자리 16진>` | 모터 GPIO 마스크가 바뀔 때, 그리고 변화가 없어도 1초마다 |
 | 걸음 | `STEP,<t_ms>,<x>,<y>,<heading>` | `TRACK ON`이고 걸음이 있을 때 |
 | 맞춤 | `SNAP,node=<id>,shift=(dx,dy),<m>m` | 모퉁이 맞춤이 일어났을 때 |
 | 맞춤 | `SNAP,ON` / `SNAP,OFF` | `SNAP` 명령 |
@@ -124,6 +127,8 @@ IMU <accG> <headDeg>
 | 경고 | `WARN,graph full - 노드/간선 한도 초과` | 그래프 한도 |
 
 `PHASE` 파서는 `PHASE,` 다음 첫 토큰만 단계 이름으로 쓴다. `GUIDE` 파서는 `GUIDE,dir=,wp=,remain=m` 형식을 본다.
+
+`HAP` 예: `HAP,1234567,04`. `t_ms`는 펌웨어 `millis()`, `mask`의 bit i는 모터 i GPIO가 지금 ON이라는 뜻이다. 최대 길이 `HAP,4294967295,FF`는 17바이트다. 이 값은 펌웨어가 핀에 내라고 지시한 상태이며, 모터가 실제로 떨렸다는 증거가 아니다. 하트비트는 기존 `logLine` 경로를 그대로 써서 시리얼과 BLE에 같이 낸다. 분기를 두지 않는 편이 단순하고, 초당 1줄은 시리얼 확인에도 쓸 수 있다.
 
 ---
 
@@ -160,3 +165,4 @@ GPS는 BLE로 보내지 않는다.
 | v0.1 | 2026-09-23 | 초안. ESP32 손목당 1개, 무선 2연결 |
 | v0.2 | 2026-09-23 | ESP32 허리 통합, 손목 2모터, 바이너리 GATT |
 | v1.0 | 2026-12-20 | `main` 코드 기준. NUS 텍스트, 허리 8모터, 센싱/대시보드 분리 |
+| v1.1 | 2026-12-20 | `HAP` 모터 GPIO 보고 추가. 웹 대시보드용 |

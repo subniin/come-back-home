@@ -56,6 +56,7 @@ class Controller {
   void finish(Phase p);
   void dump();
   void status();
+  void reportHaptic(uint32_t now);
   void logf(const char* fmt, ...);
 
   HapticBelt   belt_;
@@ -70,6 +71,9 @@ class Controller {
   float x_ = 0, y_ = 0, heading_ = 0;
   uint8_t guideDir_ = 255;
   uint32_t lastGuideMs_ = 0;
+  uint8_t lastHapMask_ = 0;
+  uint32_t lastHapMs_ = 0;
+  bool hapReported_ = false;
   bool track_ = false;
   bool motorTest_ = false;
   bool snapOn_ = true;      // 모퉁이 자동 맞춤(누적 오차 보정) 켜기/끄기 — SNAP ON/OFF

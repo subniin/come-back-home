@@ -1,0 +1,89 @@
+/** 펌웨어 NUS 텍스트 줄 파서와 조각 줄 조립기. LineProtocol.java와 같은 규칙. */
+
+const GUIDE_RE = /^GUIDE,dir=(\d+),wp=(-?\d+),remain=(-?\d+(?:\.\d+)?)m.*$/s;
+const PHASE_RE = /^PHASE,([^\s,]+).*$/s;
+const HAP_RE = /^HAP,(\d+),([0-9A-Fa-f]{2})$/;
+
+export function parseStep(line) {
+  if (line == null) return null;
+  const p = String(line).trim().split(',');
+  if (p.length !== 5 || p[0] !== 'STEP') return null;
+  const t = Number(p[1]);
+  const x = Number(p[2]);
+  const y = Number(p[3]);
+  const heading = Number(p[4]);
+  if (![t, x, y, heading].every(Number.isFinite)) return null;
+  return { t, x, y, heading };
+}
+
+export function parseGuide(line) {
+  if (line == null) return null;
+  const m = GUIDE_RE.exec(String(line).trim());
+  if (!m) return null;
+  const dir = Number(m[1]);
+  const wp = Number(m[2]);
+  const remain = Number(m[3]);
+  if (![dir, wp, remain].every(Number.isFinite)) return null;
+  return { dir, wp, remain };
+}
+
+export function parsePhase(line) {
+  if (line == null) return null;
+  const s = String(line).trim();
+  const m = PHASE_RE.exec(s);
+  return m ? { name: m[1], raw: s } : null;
+}
+
+export function parseHap(line) {
+  if (line == null) return null;
+  const s = String(line).trim();
+  if (s.length > 17) return null;
+  const m = HAP_RE.exec(s);
+  if (!m) return null;
+  const tMs = Number(m[1]);
+  const mask = Number.parseInt(m[2], 16);
+  if (!Number.isFinite(tMs) || !Number.isFinite(mask)) return null;
+  return { tMs, mask, hex: m[2].toUpperCase() };
+}
+
+export function imuLine(accG, headDeg) {
+  return `IMU ${accG.toFixed(3)} ${headDeg.toFixed(1)}`;
+}
+
+/** UTF-8 바이트 조각을 누적해 '\n'마다 완성된 줄을 돌려준다. '\r' 무시, 빈 줄 버림, 512바이트 초과 폐기. */
+export class LineAssembler {
+  static MAX = 512;
+
+  constructor() {
+    this.buf = [];
+    this.skipping = false;
+    this.decoder = new TextDecoder('utf-8');
+  }
+
+  reset() {
+    this.buf = [];
+    this.skipping = false;
+  }
+
+  feed(chunk) {
+    const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+    const out = [];
+    for (const b of bytes) {
+      if (b === 0x0a) {
+        if (!this.skipping && this.buf.length > 0) {
+          out.push(this.decoder.decode(Uint8Array.from(this.buf)));
+        }
+        this.buf = [];
+        this.skipping = false;
+      } else if (b !== 0x0d && !this.skipping) {
+        if (this.buf.length >= LineAssembler.MAX) {
+          this.buf = [];
+          this.skipping = true;
+        } else {
+          this.buf.push(b);
+        }
+      }
+    }
+    return out;
+  }
+}

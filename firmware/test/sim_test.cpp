@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
+#include <vector>
 #include "controller.h"
 #include "geo.h"
 #include "pdr_selftest.h"
@@ -14,9 +16,16 @@ using namespace chh;
 static bool verbose = false;
 static int fails = 0;
 static uint8_t motors = 0;
+static std::vector<std::string> capturedHap;
+static std::vector<std::string> allCapturedHap;
+static bool captureHap = false;
 
 static void motorWrite(uint8_t i, bool on) { if (on) motors |= 1 << i; else motors &= ~(1 << i); }
 static void logFn(const char* s) {
+  if (captureHap && strncmp(s, "HAP,", 4) == 0) {
+    capturedHap.emplace_back(s);
+    allCapturedHap.emplace_back(s);
+  }
   if (verbose) printf("    | %s\n", s);
 }
 #define CHECK(cond, msg)                                         \
@@ -203,6 +212,112 @@ static void testCornerSnap() {
   CHECK(eOn <= 2.0f, "남는 오차는 마지막 구간(모퉁이 이후)에 쌓인 만큼뿐 (2m 이하)");
 }
 
+static bool parseHapLine(const std::string& line, uint32_t& outMs, uint8_t& outMask) {
+  if (line.size() > 17) return false;
+  if (line.rfind("HAP,", 0) != 0) return false;
+  size_t c2 = line.find(',', 4);
+  if (c2 == std::string::npos || c2 == 4) return false;
+  if (line.size() != c2 + 3) return false;
+  for (size_t i = 4; i < c2; i++) {
+    if (line[i] < '0' || line[i] > '9') return false;
+  }
+  auto isHex = [](char ch) {
+    return (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'F');
+  };
+  if (!isHex(line[c2 + 1]) || !isHex(line[c2 + 2])) return false;
+  outMs = (uint32_t)strtoul(line.c_str() + 4, nullptr, 10);
+  outMask = (uint8_t)strtoul(line.c_str() + c2 + 1, nullptr, 16);
+  return true;
+}
+
+static void testHapReport() {
+  printf("\n[9] HAP 출력 보고 (변화 시 1줄 + 1초 하트비트 + 형식<=17B)\n");
+  capturedHap.clear();
+  allCapturedHap.clear();
+  captureHap = true;
+
+  Controller c; c.begin(motorWrite, logFn);
+  T = 1000;
+  c.tick(T);  // 초기 보고: 00
+  CHECK(capturedHap.size() == 1 && capturedHap[0] == "HAP,1000,00", "초기 tick에서 HAP,1000,00 1줄 발송");
+
+  // 변화 없으면 1초 미만 구간에서 추가 발송 없음
+  for (uint32_t dt : {100u, 400u, 999u}) c.tick(T + dt);
+  CHECK(capturedHap.size() == 1, "마스크 변화 없고 1초 미만이면 추가 HAP 없음");
+
+  // 정확히 1000ms 경과 시 하트비트 1줄
+  T = 2000;
+  c.tick(T);
+  CHECK(capturedHap.size() == 2 && capturedHap[1] == "HAP,2000,00", "변화 없으면 1초 뒤 하트비트 1줄");
+
+  // DIR 2: ON 250ms / OFF 950ms
+  capturedHap.clear();
+  c.onCommand("DIR 2", T);
+  c.tick(T + 10);   // 04로 변화 -> 1줄
+  c.tick(T + 100);  // 변화 없음 -> 0줄
+  c.tick(T + 200);  // 변화 없음 -> 0줄
+  c.tick(T + 270);  // OFF(00)로 변화 -> 1줄
+  CHECK(capturedHap.size() == 2 && capturedHap[0] == "HAP,2010,04" && capturedHap[1] == "HAP,2270,00",
+        "DIR 2: 켜짐(04) 1줄, 유지 중 무발송, 꺼짐(00) 1줄");
+  c.onCommand("OFF", T + 280);
+  c.tick(T + 280);
+
+  // NO_ROUTE: BLOCKED 후 전체(FF) 출력 보고
+  capturedHap.clear();
+  T = 5000;
+  c.onCommand("START", T);
+  walk(c, 0, 14, 0);
+  c.onCommand("RETURN", T);
+  c.onCommand("BLOCK", T);
+  bool sawBlocked = false, sawNoRoute = false;
+  for (int i = 0; i < 60; i++) {
+    T += 50;
+    c.tick(T);
+  }
+  for (const auto& line : capturedHap) {
+    uint32_t ms = 0; uint8_t mask = 0;
+    if (parseHapLine(line, ms, mask)) {
+      if (mask == 0x44) sawBlocked = true;
+      if (mask == 0xFF) sawNoRoute = true;
+    }
+  }
+  CHECK(sawBlocked && sawNoRoute, "BLOCK/NO_ROUTE에서 0x44(양옆) 및 0xFF(전체) HAP 보고");
+
+  // ARRIVED: 0~7 순차 회전 보고
+  capturedHap.clear();
+  c.onCommand("CANCEL", T);
+  c.onCommand("START", T);
+  walk(c, 0, 8, 0);
+  c.onCommand("RETURN", T);
+  float h = c.heading();
+  followGuidance(c, h, 200);
+  uint8_t arrivedSeen = 0;
+  capturedHap.clear();
+  for (int i = 0; i < 40; i++) {
+    T += 45;
+    c.tick(T);
+  }
+  for (const auto& line : capturedHap) {
+    uint32_t ms = 0; uint8_t mask = 0;
+    if (parseHapLine(line, ms, mask) && mask != 0 && (mask & (mask - 1)) == 0) {
+      arrivedSeen |= mask;
+    }
+  }
+  CHECK(c.phase() == Phase::ARRIVED && arrivedSeen == 0xFF, "ARRIVED에서 모터 0~7 순차 HAP 보고");
+
+  // 모든 캡처 줄 형식 및 길이(<=17B) 검증
+  bool allValid = !allCapturedHap.empty();
+  for (const auto& line : allCapturedHap) {
+    uint32_t ms = 0; uint8_t mask = 0;
+    if (!parseHapLine(line, ms, mask)) { allValid = false; break; }
+  }
+  CHECK(allValid, "모든 HAP 줄이 HAP,<ms>,<2자리 16진> 형식이고 17바이트 이하");
+
+  captureHap = false;
+  capturedHap.clear();
+  allCapturedHap.clear();
+}
+
 static void testSelfTest() {
   printf("\n[8] SELFTEST 명령 (내장 PDR 백트래킹 시나리오 4개)\n");
   CHECK(runPdrSelfTest(logFn, 0) == 0, "4개 시나리오 모두 PASS");
@@ -219,6 +334,7 @@ int main(int argc, char** argv) {
   testMotorCommands();
   testCornerSnap();
   testSelfTest();
+  testHapReport();
   printf("\n==== %s (%d failures) ====\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails ? 1 : 0;
 }

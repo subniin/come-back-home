@@ -34,13 +34,28 @@ void Controller::logf(const char* fmt, ...) {
 void Controller::begin(MotorWriteFn motor, LogFn log) {
   log_ = log;
   belt_.begin(motor);
+  lastHapMask_ = 0;
+  lastHapMs_ = 0;
+  hapReported_ = false;
   logf("COMEBACK HOME ready. 'HELP' 입력 시 명령어 목록");
+}
+
+void Controller::reportHaptic(uint32_t now) {
+  static constexpr uint32_t HAP_HEARTBEAT_MS = 1000;
+  uint8_t mask = belt_.outputMask();
+  if (!hapReported_ || mask != lastHapMask_ || (now - lastHapMs_) >= HAP_HEARTBEAT_MS) {
+    lastHapMask_ = mask;
+    lastHapMs_ = now;
+    hapReported_ = true;
+    logf("HAP,%lu,%02X", (unsigned long)now, (unsigned)mask);
+  }
 }
 
 // =============================== 루프 ===============================
 void Controller::tick(uint32_t now) {
   if (phase_ == Phase::RETURNING && now - lastGuideMs_ >= cfg::GUIDE_UPDATE_MS) updateGuidance(now);
   belt_.tick(now);
+  reportHaptic(now);
 }
 
 // =============================== 센서 ===============================
