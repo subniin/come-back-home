@@ -6,21 +6,21 @@ const STALE_COLOR = 0x6b7280;
 const GLOW_COLOR = 0xff8a80;
 const PENDING_COLOR = 0xf5c542;
 
-function makeLabel(text, color = '#f3f4f6') {
+function makeLabel(text, color = '#f3f4f6', scaleX = 1.05, scaleY = 0.52) {
   const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 64;
+  c.width = 256;
+  c.height = 128;
   const ctx = c.getContext('2d');
-  ctx.clearRect(0, 0, 128, 64);
-  ctx.font = 'bold 36px sans-serif';
+  ctx.clearRect(0, 0, 256, 128);
+  ctx.font = 'bold 84px sans-serif';
   ctx.fillStyle = color;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, 64, 32);
+  ctx.fillText(text, 128, 64);
   const tex = new THREE.CanvasTexture(c);
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(0.7, 0.35, 1);
+  sprite.scale.set(scaleX, scaleY, 1);
   return sprite;
 }
 
@@ -29,8 +29,8 @@ export function createBelt3d(canvas) {
   renderer.setClearColor(0x111827, 1);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 50);
-  camera.position.set(0, 7.2, 6.4);
+  const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 50);
+  camera.position.set(0, 5.6, 4.6);
   camera.lookAt(0, 0, 0);
 
   scene.add(new THREE.AmbientLight(0xffffff, 1.05));
@@ -57,12 +57,12 @@ export function createBelt3d(canvas) {
       metalness: 0.1,
       emissive: 0x000000,
     });
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.38, 0.62), mat);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.5, 0.86), mat);
     mesh.position.set(x, 0.22, z);
     scene.add(mesh);
 
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.38, 0.035, 8, 24),
+      new THREE.TorusGeometry(0.5, 0.045, 8, 24),
       new THREE.MeshBasicMaterial({ color: 0xffffff }),
     );
     ring.rotation.x = Math.PI / 2;
@@ -71,7 +71,7 @@ export function createBelt3d(canvas) {
     scene.add(ring);
 
     const edge = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(0.7, 0.46, 0.7)),
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(0.96, 0.58, 0.96)),
       new THREE.LineDashedMaterial({ color: PENDING_COLOR, dashSize: 0.08, gapSize: 0.06 }),
     );
     edge.position.copy(mesh.position);
@@ -79,8 +79,8 @@ export function createBelt3d(canvas) {
     edge.visible = false;
     scene.add(edge);
 
-    const num = makeLabel(String(k));
-    num.position.set(x * 1.28, 0.7, z * 1.28);
+    const num = makeLabel(String(k), '#f8fafc', 0.92, 0.46);
+    num.position.set(x * 1.48, 0.78, z * 1.48);
     scene.add(num);
 
     motors.push({ mesh, ring, edge, mat });
@@ -95,11 +95,11 @@ export function createBelt3d(canvas) {
   front.rotation.x = -Math.PI / 2;
   scene.add(front);
 
-  const frontLabel = makeLabel('앞', '#fde68a');
-  frontLabel.position.set(0, 0.55, -3.25);
+  const frontLabel = makeLabel('앞', '#fde68a', 0.72, 0.36);
+  frontLabel.position.set(-1.05, 0.95, -2.35);
   scene.add(frontLabel);
-  const backLabel = makeLabel('뒤', '#fde68a');
-  backLabel.position.set(0, 0.55, 3.15);
+  const backLabel = makeLabel('뒤', '#fde68a', 0.72, 0.36);
+  backLabel.position.set(1.05, 0.95, 2.55);
   scene.add(backLabel);
 
   function resize() {
@@ -107,6 +107,9 @@ export function createBelt3d(canvas) {
     const h = canvas.clientHeight || 320;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
+    if (camera.aspect < 1.05) camera.position.set(0, 7.4, 6.6);
+    else camera.position.set(0, 5.6, 4.6);
+    camera.lookAt(0, 0, 0);
     camera.updateProjectionMatrix();
   }
 

@@ -1,6 +1,6 @@
 import { createBleLink } from './ble.js';
 import { createBelt3d } from './belt3d.js';
-import { createPlayer, createRecorder, createSimulator, parseJsonl } from './replay.js';
+import { createPlayer, createRecorder, createSimulator, readRecording } from './replay.js';
 import { createStore, MOTOR_NAMES } from './store.js';
 
 const store = createStore();
@@ -15,6 +15,8 @@ const warnBanner = document.getElementById('warnBanner');
 let player = null;
 let sim = null;
 let replayRecords = [];
+let replaySource = 'unknown';
+let stickyWarn = '';
 
 const ble = createBleLink({
   onLine(line, recvAt) {
@@ -24,9 +26,20 @@ const ble = createBleLink({
   },
   onStatus(text) {
     document.getElementById('connChip').textContent = text;
-    if (text === '연결됨') store.onConnect();
+    if (text === '연결됨') {
+      const id = ble.deviceId;
+      const same = !!(id && store.state.deviceId && id === store.state.deviceId);
+      const keepPhase = same && store.state.hadConnected;
+      if (id && store.state.deviceId && id !== store.state.deviceId) store.resetSession();
+      store.setMode('live');
+      store.onConnect({ deviceId: id, keepPhase });
+      recorder.setSource('live');
+    }
     if (text === '끊김' || text === '해제') store.onDisconnect();
     if (text === '재연결 중' || text === '연결 중') store.onConnecting();
+  },
+  onWriteError(err) {
+    warn(`명령 전송 실패: ${err.message || err}`);
   },
 });
 
@@ -34,11 +47,12 @@ function setMode(mode) {
   store.setMode(mode);
   store.resetSession();
   recorder.reset();
+  if (mode === 'live' || mode === 'sim') recorder.setSource(mode);
 }
 
 function feedLocal(line) {
   const now = performance.now();
-  recorder.add(line, now);
+  if (store.state.mode === 'sim') recorder.add(line, now);
   store.onLine(line, now);
 }
 
@@ -50,13 +64,18 @@ async function sendCommand(cmd) {
     return;
   }
   if (store.state.mode !== 'live') return;
-  const ok = await ble.send(cmd);
-  if (!ok) warn('ESP32에 연결되지 않았습니다');
+  try {
+    const ok = await ble.send(cmd);
+    if (!ok) warn('ESP32에 연결되지 않았습니다');
+  } catch (err) {
+    warn(err.message || String(err));
+  }
 }
 
 function warn(text) {
-  warnBanner.textContent = text;
-  warnBanner.classList.toggle('hidden', !text);
+  stickyWarn = text || '';
+  warnBanner.textContent = stickyWarn;
+  warnBanner.classList.toggle('hidden', !stickyWarn);
 }
 
 function phaseLabel(name) {
@@ -191,21 +210,40 @@ function render() {
     document.getElementById('connChip').textContent = 'REPLAY · 벨트 없음';
   }
   document.getElementById('freshChip').textContent = snap.freshnessText;
-  document.getElementById('rttChip').textContent = snap.rttCount
-    ? `RTT 중앙 ${snap.rttMedian.toFixed(0)} ms · 최대 ${snap.rttMax.toFixed(0)} ms · 편도 추정 ${(snap.rttMedian / 2).toFixed(0)} ms`
-    : 'RTT 없음';
-  document.getElementById('phaseChip').textContent = `${phaseLabel(snap.phase)} · ${snap.phase}`;
+  const rttChip = document.getElementById('rttChip');
+  if (!snap.showRtt) {
+    rttChip.textContent = '';
+    rttChip.classList.add('hidden');
+  } else {
+    rttChip.classList.remove('hidden');
+    rttChip.textContent = snap.rttCount
+      ? `RTT 중앙 ${snap.rttMedian.toFixed(0)} ms · 최대 ${snap.rttMax.toFixed(0)} ms · 편도 추정 ${(snap.rttMedian / 2).toFixed(0)} ms`
+      : 'RTT 없음';
+  }
+  document.getElementById('phaseChip').textContent = snap.phaseStale
+    ? `이전 단계 · ${phaseLabel(snap.phase)} · ${snap.phase}`
+    : `${phaseLabel(snap.phase)} · ${snap.phase}`;
+
+  const lit = snap.motors.filter((m) => m.on);
+  document.getElementById('litNow').textContent = lit.length
+    ? `켜짐: ${lit.map((m) => `${m.id} ${m.name}`).join(', ')}`
+    : '켜짐: 없음';
   document.getElementById('estLabel').textContent = `추정 라벨: ${snap.estimated.text}`;
   document.getElementById('guideMeta').textContent = snap.guide
     ? `경유점 ${snap.guide.wp} · 남은 ${snap.guide.remain.toFixed(1)} m · 방향 ${snap.guide.dir}`
     : '경유점 · 남은 거리 없음';
 
   let warning = '';
-  if (snap.noHap) warning = 'HAP 미지원(구 펌웨어). 명령으로 모터를 칠하지 않습니다.';
-  else if (snap.stale) warning = `보고가 오래됐거나 연결이 끊겼습니다. ${snap.freshnessText}`;
+  if (snap.mode === 'live' && snap.disconnected && snap.hadConnected) {
+    warning = '화면 연결만 끊김. 벨트 동작 여부는 이 화면으로 알 수 없음.';
+  } else if (snap.noHap) warning = 'HAP 미지원(구 펌웨어). 명령으로 모터를 칠하지 않습니다.';
+  else if (snap.stale && snap.mode === 'live' && snap.connected) warning = `보고가 오래됐습니다. ${snap.freshnessText}`;
   else if (snap.mismatch) warning = '불일치: 복귀 안내 방향이 HAP에서 확인되지 않습니다.';
-  else if (snap.pendingState === 'timeout') warning = '무응답: 명령 후 HAP 보고가 없습니다.';
-  warn(warning);
+  else if (snap.mode === 'live' && snap.pendingState === 'timeout') warning = '무응답: 명령 후 HAP 보고가 없습니다.';
+  if (!stickyWarn) {
+    warnBanner.textContent = warning;
+    warnBanner.classList.toggle('hidden', !warning);
+  }
 
   belt.applySnapshot(snap);
   belt.render();
@@ -227,12 +265,23 @@ function stopReplay() {
 }
 
 document.getElementById('btnConnect').onclick = async () => {
+  const leavingLocal = store.state.mode !== 'live';
   stopSim();
   stopReplay();
-  setMode('live');
+  if (leavingLocal) {
+    store.resetSession();
+    store.state.deviceId = null;
+    store.state.hadConnected = false;
+  }
+  store.onDisconnect();
+  store.setMode('live');
+  store.onConnecting();
+  recorder.reset();
+  recorder.setSource('live');
   try {
     await ble.connect();
   } catch (err) {
+    store.onDisconnect();
     warn(err.message || String(err));
   }
 };
@@ -246,6 +295,7 @@ document.getElementById('btnSim').onclick = () => {
   ble.disconnect();
   setMode('sim');
   store.onConnect();
+  recorder.setSource('sim');
   sim = createSimulator(feedLocal);
   sim.start();
 };
@@ -288,7 +338,17 @@ document.getElementById('btnSave').onclick = () => {
 document.getElementById('replayFile').onchange = async (ev) => {
   const file = ev.target.files[0];
   if (!file) return;
-  replayRecords = parseJsonl(await file.text());
+  const loaded = readRecording(await file.text());
+  if (!loaded.ok) {
+    replayRecords = [];
+    replaySource = 'unknown';
+    warn(loaded.error);
+    return;
+  }
+  replayRecords = loaded.records;
+  replaySource = loaded.source;
+  stickyWarn = '';
+  warnBanner.classList.add('hidden');
 };
 document.getElementById('btnReplay').onclick = () => {
   if (!replayRecords.length) {
@@ -298,6 +358,7 @@ document.getElementById('btnReplay').onclick = () => {
   stopSim();
   ble.disconnect();
   setMode('replay');
+  store.setReplaySource(replaySource);
   store.onConnect();
   player = createPlayer(replayRecords, feedLocal);
   player.start();

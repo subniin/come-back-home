@@ -3,11 +3,37 @@ import assert from 'node:assert/strict';
 import { createStore, decideSourceBadge, STALE_MS } from '../src/store.js';
 
 test('badge never reports LIVE for replay or sim', () => {
-  assert.equal(decideSourceBadge('live').id, 'LIVE');
-  assert.equal(decideSourceBadge('replay').id, 'REPLAY');
+  assert.equal(decideSourceBadge('live', { connected: true }).id, 'LIVE');
+  assert.equal(decideSourceBadge('live', { connected: false }).id, 'OFF');
+  assert.equal(decideSourceBadge('replay', { replaySource: 'live' }).id, 'REPLAY');
   assert.equal(decideSourceBadge('sim').id, 'SIM');
   assert.notEqual(decideSourceBadge('replay').id, 'LIVE');
   assert.notEqual(decideSourceBadge('sim').id, 'LIVE');
+});
+
+test('LIVE stays off until a real connection, including after a cancelled pick', () => {
+  const store = createStore();
+  assert.equal(store.snapshot(0).badge.id, 'OFF');
+  store.setMode('sim');
+  store.onConnect();
+  assert.equal(store.snapshot(0).badge.id, 'SIM');
+
+  store.onDisconnect();
+  store.setMode('live');
+  store.onConnecting();
+  let snap = store.snapshot(10);
+  assert.equal(snap.badge.id, 'OFF');
+  assert.equal(snap.connected, false);
+  assert.notEqual(snap.badge.label, 'LIVE');
+
+  store.onDisconnect();
+  snap = store.snapshot(20);
+  assert.equal(snap.badge.id, 'OFF');
+  assert.equal(snap.badge.label, '연결 안 됨');
+  assert.equal(snap.badge.note, '실시간 연결 아님');
+
+  store.onConnect({ deviceId: 'belt-a' });
+  assert.equal(store.snapshot(30).badge.id, 'LIVE');
 });
 
 test('motors light only from HAP mask', () => {
@@ -64,5 +90,64 @@ test('SIM and REPLAY snapshots keep their badges', () => {
   store.onLine('HAP,1,01', 10);
   assert.equal(store.snapshot(20).badge.id, 'SIM');
   store.setMode('replay');
+  store.setReplaySource('live');
   assert.equal(store.snapshot(20).badge.id, 'REPLAY');
+});
+
+test('reconnect keeps path and marks the previous phase until STATUS', () => {
+  const store = createStore();
+  store.setMode('live');
+  store.onConnect({ deviceId: 'belt-a' });
+  store.onLine('PHASE,RECORDING', 100);
+  store.onLine('STEP,100,0.00,0.70,0.0', 110);
+  store.onLine('STEP,150,0.00,1.40,0.0', 120);
+  store.onLine('PHASE,RETURNING,retrace=2', 130);
+  store.onLine('GUIDE,dir=4,wp=0,remain=1.4m', 140);
+  store.onLine('HAP,200,10', 150);
+
+  store.onDisconnect();
+  store.onConnect({ deviceId: 'belt-a', keepPhase: true });
+  let snap = store.snapshot(200);
+  assert.equal(snap.steps.length, 2);
+  assert.equal(snap.phase, 'RETURNING');
+  assert.equal(snap.guide.dir, 4);
+  assert.equal(snap.phaseStale, true);
+  assert.equal(snap.lastHap, null);
+  assert.equal(snap.motors[4].on, false);
+
+  store.onLine('STATUS,phase=RETURNING,env=IN,pos=(0.00,1.40),heading=0.0,nodes=1,edges=0,guide=4,haptic=DIRECTION', 220);
+  snap = store.snapshot(230);
+  assert.equal(snap.phaseStale, false);
+  assert.equal(snap.phase, 'RETURNING');
+  assert.equal(snap.steps.length, 2);
+
+  store.onDisconnect();
+  store.onConnect({ deviceId: 'belt-b', keepPhase: true });
+  snap = store.snapshot(300);
+  assert.equal(snap.steps.length, 0);
+  assert.equal(snap.phase, 'IDLE');
+  assert.equal(snap.guide, null);
+  assert.equal(snap.phaseStale, false);
+});
+
+test('SIM and REPLAY do not show RTT or command pending', () => {
+  const store = createStore();
+  store.setMode('sim');
+  store.onConnect();
+  store.noteCommand('DIR 2', 1000);
+  store.onLine('HAP,10,00', 1010);
+  let snap = store.snapshot(3000);
+  assert.equal(snap.pending, null);
+  assert.equal(snap.pendingState, null);
+  assert.equal(snap.showRtt, false);
+  assert.equal(snap.rttCount, 0);
+  assert.equal(snap.motors[2].pending, false);
+
+  store.setMode('replay');
+  store.setReplaySource('sim');
+  store.noteCommand('RETURN', 4000);
+  snap = store.snapshot(6000);
+  assert.equal(snap.badge.id, 'SIMREC');
+  assert.equal(snap.pendingState, null);
+  assert.equal(snap.showRtt, false);
 });

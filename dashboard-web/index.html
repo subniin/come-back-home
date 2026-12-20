@@ -7,9 +7,9 @@
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <div id="sourceBadge" class="badge live" aria-live="polite">
-    <strong id="badgeLabel">LIVE</strong>
-    <span id="badgeNote">실시간 연결</span>
+  <div id="sourceBadge" class="badge off" aria-live="polite">
+    <strong id="badgeLabel">연결 안 됨</strong>
+    <span id="badgeNote">실시간 연결 아님</span>
   </div>
 
   <header class="top">
@@ -38,6 +38,7 @@
     <section class="card belt-card">
       <h2>3D 벨트 <span class="sub">몸 기준 · 0=앞 · 시계방향</span></h2>
       <canvas id="beltCanvas" width="640" height="480"></canvas>
+      <p id="litNow" class="lit-now">켜짐: 없음</p>
       <ol id="motorList" class="motor-list"></ol>
       <p id="estLabel" class="est">추정 라벨: 보고 없음</p>
     </section>

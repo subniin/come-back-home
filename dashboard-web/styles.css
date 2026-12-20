@@ -29,7 +29,9 @@ h2 { margin: 0 0 8px; font-size: 1.15rem; }
 .badge strong { font-size: 1.7rem; }
 .badge.live { background: #14532d; }
 .badge.replay { background: #1e3a8a; }
-.badge.sim { background: #9a3412; }
+.badge.sim, .badge.simrec { background: #9a3412; }
+.badge.off, .badge.unknown { background: #374151; }
+.lit-now { margin: 10px 0 4px; font-size: 1.45rem; font-weight: 800; letter-spacing: 0.02em; }
 
 .top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .top-actions, .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
@@ -48,12 +50,13 @@ input[type="number"] { width: 5.5rem; padding: 8px; background: #11181f; color: 
 .grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 12px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 12px; }
 canvas { width: 100%; display: block; background: #0b1014; border-radius: 8px; }
-#beltCanvas { height: min(52vh, 520px); }
+#beltCanvas { height: min(58vh, 640px); }
 #timeline { height: 180px; }
 #pathCanvas { height: 240px; }
 
 .motor-list { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 0; margin: 8px 0; list-style: none; }
-.motor-list li { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 0.92rem; }
+.motor-list li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 1.05rem; }
+.motor-list li b { font-size: 1.15rem; }
 .motor-list li.on { background: #7f1d1d; border-color: #fecaca; }
 .motor-list li.off { background: #1f2933; }
 .motor-list li.stale { background: repeating-linear-gradient(135deg, #374151, #374151 6px, #4b5563 6px, #4b5563 12px); }
@@ -67,7 +70,14 @@ body.present .dev, body.present .extra, body.present .legend p { display: none; 
 body.present { font-size: 20px; }
 body.present h1 { font-size: 2.1rem; }
 body.present .badge strong { font-size: 2.2rem; }
-body.present #beltCanvas { height: min(62vh, 640px); }
+body.present .grid { grid-template-columns: minmax(50vw, 1.35fr) minmax(260px, 0.65fr); }
+body.present .belt-card { min-width: 50vw; }
+body.present #beltCanvas { height: min(62vh, 720px); width: 100%; }
+body.present #timeline { height: 110px; }
+body.present #pathCanvas { height: 140px; }
+body.present .lit-now { font-size: 2.6rem; }
+body.present .motor-list li { font-size: 1.25rem; }
+body.present .motor-list li b { font-size: 1.4rem; }
 
 @media (max-width: 900px) {
   .grid { grid-template-columns: 1fr; }
@@ -75,5 +85,9 @@ body.present #beltCanvas { height: min(62vh, 640px); }
   h1 { font-size: 1.3rem; }
   .badge { font-size: 1.05rem; }
   .badge strong { font-size: 1.3rem; }
-  #beltCanvas { height: 280px; }
+  #beltCanvas { height: 380px; }
+  .lit-now { font-size: 1.35rem; }
+  .motor-list li { font-size: 1.05rem; }
+  body.present .grid { grid-template-columns: 1fr; }
+  body.present .belt-card { min-width: 0; }
 }

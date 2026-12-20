@@ -237,21 +237,22 @@ static void testHapReport() {
   captureHap = true;
 
   Controller c; c.begin(motorWrite, logFn);
-  T = 1000;
-  c.tick(T);  // 초기 보고: 00
-  CHECK(capturedHap.size() == 1 && capturedHap[0] == "HAP,1000,00", "초기 tick에서 HAP,1000,00 1줄 발송");
+  T = 100;
+  c.tick(T);  // 초기 보고: 00. now=100이면 하트비트(1000ms)로는 아직 안 나간다.
+  CHECK(capturedHap.size() == 1 && capturedHap[0] == "HAP,100,00", "초기 tick에서 HAP,100,00 1줄 발송");
 
   // 변화 없으면 1초 미만 구간에서 추가 발송 없음
   for (uint32_t dt : {100u, 400u, 999u}) c.tick(T + dt);
   CHECK(capturedHap.size() == 1, "마스크 변화 없고 1초 미만이면 추가 HAP 없음");
 
   // 정확히 1000ms 경과 시 하트비트 1줄
-  T = 2000;
+  T = 1100;
   c.tick(T);
-  CHECK(capturedHap.size() == 2 && capturedHap[1] == "HAP,2000,00", "변화 없으면 1초 뒤 하트비트 1줄");
+  CHECK(capturedHap.size() == 2 && capturedHap[1] == "HAP,1100,00", "변화 없으면 1초 뒤 하트비트 1줄");
 
   // DIR 2: ON 250ms / OFF 950ms
   capturedHap.clear();
+  T = 2000;
   c.onCommand("DIR 2", T);
   c.tick(T + 10);   // 04로 변화 -> 1줄
   c.tick(T + 100);  // 변화 없음 -> 0줄

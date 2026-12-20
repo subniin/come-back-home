@@ -34,6 +34,21 @@ export function parsePhase(line) {
   return m ? { name: m[1], raw: s } : null;
 }
 
+export function parseStatus(line) {
+  if (line == null) return null;
+  const s = String(line).trim();
+  if (!s.startsWith('STATUS,')) return null;
+  const phase = /(?:^|,)phase=([A-Z_]+)/.exec(s);
+  if (!phase) return null;
+  const guide = /(?:^|,)guide=(-?\d+)/.exec(s);
+  const guideDir = guide ? Number(guide[1]) : null;
+  return {
+    phase: phase[1],
+    raw: s,
+    guideDir: Number.isFinite(guideDir) ? guideDir : null,
+  };
+}
+
 export function parseHap(line) {
   if (line == null) return null;
   const s = String(line).trim();
