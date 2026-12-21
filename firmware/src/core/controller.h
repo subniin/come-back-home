@@ -34,6 +34,13 @@ class Controller {
   void onButtonShort(uint32_t now);                     // IDLE이면 START, 기록중이면 RETURN, 복귀중이면 취소
   void onButtonLong(uint32_t now);                      // 실내/실외 전환 (현재 안내 방식은 둘 다 PDR 되짚기)
 
+  // ---- 보정값 (런타임 보폭 / 헤딩 오프셋). NVS 저장은 main.cpp가 saver 콜백으로 처리 ----
+  using CalSaveFn = void (*)(float stepLenM, float headOffDeg);
+  void  setCal(float stepLenM, float headOffDeg) { stepLen_ = stepLenM; headOff_ = headOffDeg; }
+  void  setCalSaver(CalSaveFn f) { calSave_ = f; }
+  float stepLen() const { return stepLen_; }
+  float headOff() const { return headOff_; }
+
   // ---- 상태 조회 ----
   Phase    phase() const { return phase_; }
   EnvMode  envMode() const { return env_; }
@@ -58,6 +65,9 @@ class Controller {
   void status();
   void reportHaptic(uint32_t now);
   void logf(const char* fmt, ...);
+  void testBegin(const char* id, uint32_t now);
+  void testEnd(uint32_t now);
+  void calChanged();
 
   HapticBelt   belt_;
   PathGraph    graph_;
@@ -78,6 +88,13 @@ class Controller {
   bool track_ = false;
   bool motorTest_ = false;
   bool snapOn_ = true;      // 모퉁이 자동 맞춤(누적 오차 보정) 켜기/끄기 — SNAP ON/OFF
+  float stepLen_ = cfg::STEP_LENGTH_M;  // 런타임 보폭 (STEPLEN)
+  float headOff_ = 0;                   // 헤딩 오프셋(도) (HEADOFF) - 센서 입력 지점에서 한 번만 더함
+  CalSaveFn calSave_ = nullptr;
+  bool  testOn_ = false;                // TEST BEGIN ~ END 사이
+  char  testId_[32] = {0};
+  int   steps_ = 0;                     // 미션 시작 후 걸음 수
+  float distM_ = 0;                     // 걸음 누적 이동거리 (걸음마다 당시 보폭 합)
   int  snapCount_ = 0;  // DIR 시험 중: 복귀 안내가 진동을 덮어쓰지 않도록 잠시 멈춤 (OFF로 해제)
 };
 

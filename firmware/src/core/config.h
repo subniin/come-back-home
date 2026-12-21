@@ -23,7 +23,7 @@ constexpr uint32_t GRAD_PWM_HZ      = 20000; // LEDC 주파수 (가청 대역 �
 constexpr uint8_t  GRAD_PWM_BITS    = 8;     // LEDC 해상도 (듀티 0~255)
 
 // ---------------- PDR / 경로 기록 ----------------
-constexpr float STEP_LENGTH_M       = 0.70f; // 보폭 (피험자별로 보정 권장)
+constexpr float STEP_LENGTH_M       = 0.70f; // 보폭 기본값 (런타임은 STEPLEN 명령으로 변경, NVS 저장)
 constexpr float TURN_DEG            = 35.0f; // 이 각도 이상 꺾이면 방향전환으로 판단
 constexpr int   TURN_CONFIRM_STEPS  = 2;     // 연속 N걸음 꺾여 있어야 노드 생성 (흔들림 무시)
 constexpr float SEG_HEADING_ALPHA   = 0.2f;  // 직진 구간 기준 헤딩 갱신 비율

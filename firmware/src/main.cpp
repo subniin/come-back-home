@@ -12,6 +12,7 @@
 #include <BLEServer.h>
 #include <BLEUtils.h>
 #include <BLE2902.h>
+#include <Preferences.h>
 
 #include "core/controller.h"
 #include "core/step_detector.h"
@@ -164,6 +165,15 @@ void setupBle() {
   bleServer->getAdvertising()->start();
 }
 
+// 보정값(보폭/헤딩 오프셋) NVS 저장: STEPLEN/HEADOFF/CAL RESET 때 core가 호출
+Preferences prefs;
+void saveCal(float stepLen, float headOff) {
+  prefs.begin("cbh", false);
+  prefs.putFloat("steplen", stepLen);
+  prefs.putFloat("headoff", headOff);
+  prefs.end();
+}
+
 // ============================================================================
 //  센서 어댑터  ← 센서 담당 코드와 연결할 부분 (지금은 비어 있음 → SIM 명령으로 테스트)
 // ============================================================================
@@ -185,6 +195,10 @@ void setup() {
 
   cmdQueue = xQueueCreate(8, sizeof(CmdMsg));
   ctrl.begin(motorWrite, logLine, motorDuty);
+  prefs.begin("cbh", true);  // 저장된 보정값 불러오기 (없으면 config.h 기본값)
+  ctrl.setCal(prefs.getFloat("steplen", cfg::STEP_LENGTH_M), prefs.getFloat("headoff", 0));
+  prefs.end();
+  ctrl.setCalSaver(saveCal);
   setupBle();
 }
 
