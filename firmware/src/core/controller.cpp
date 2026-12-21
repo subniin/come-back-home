@@ -196,6 +196,14 @@ static bool eq(const char* a, const char* b) {
   return *a == *b;
 }
 
+// 0~255 정수만 받는다. 숫자가 아닌 값, 부호, 소수점, 뒤에 붙은 글자는 거절
+static bool isDuty(const char* s) {
+  if (!s || !isdigit((unsigned char)*s)) return false;
+  char* end;
+  long v = strtol(s, &end, 10);
+  return *end == 0 && v <= 255;
+}
+
 void Controller::onCommand(const char* line, uint32_t now) {
   char buf[128];
   strncpy(buf, line, sizeof(buf) - 1);
@@ -257,7 +265,7 @@ void Controller::onCommand(const char* line, uint32_t now) {
   else if (eq(c, "GRAD")) {
     if (n >= 2 && eq(tok[1], "ON")) belt_.setGradient(true);
     else if (n >= 2 && eq(tok[1], "OFF")) belt_.setGradient(false);
-    else if (n >= 3 && eq(tok[1], "WEAK") && num(2, -1) >= 0 && num(2, -1) <= 255) belt_.setWeakDuty((uint8_t)num(2, 0));
+    else if (n >= 3 && eq(tok[1], "WEAK") && isDuty(tok[2])) belt_.setWeakDuty((uint8_t)strtol(tok[2], nullptr, 10));
     else if (n != 1) { logf("ERR,GRAD ON|OFF|WEAK 0-255"); return; }
     hapReported_ = false;  // 모드가 바뀌었으니 HAP/HAPD를 새 t_ms로 다시 보고 (옛 HAPD가 자동 무효)
     logf("GRAD,%s,weak=%u", belt_.gradient() ? "ON" : "OFF", (unsigned)belt_.weakDuty());

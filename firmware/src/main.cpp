@@ -62,6 +62,8 @@ void motorDuty(uint8_t i, uint8_t duty) {
   uint8_t pin = MOTOR_PINS[i];
   if (duty == 0 || duty == 255) {
     if (motorPwm[i]) {
+      // 핀이 순간적으로 꺼지지 않게 목표 레벨을 먼저 레지스터에 써 두고 PWM을 뗀다
+      digitalWrite(pin, duty ? HIGH : LOW);
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
       ledcDetach(pin);
 #else
@@ -74,13 +76,23 @@ void motorDuty(uint8_t i, uint8_t duty) {
     return;
   }
   if (!motorPwm[i]) {
+    bool ok;
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
-    ledcAttach(pin, cfg::GRAD_PWM_HZ, cfg::GRAD_PWM_BITS);
+    ok = ledcAttach(pin, cfg::GRAD_PWM_HZ, cfg::GRAD_PWM_BITS);
+    if (ok) ledcWrite(pin, duty);  // 3.x는 붙이면서 핀이 연결되므로 곧바로 쓴다
 #else
-    ledcSetup(i, cfg::GRAD_PWM_HZ, cfg::GRAD_PWM_BITS);  // 채널 번호 = 모터 번호 (0~7)
-    ledcAttachPin(pin, i);
+    ok = ledcSetup(i, cfg::GRAD_PWM_HZ, cfg::GRAD_PWM_BITS) != 0;  // 채널 번호 = 모터 번호 (0~7). 실패하면 0
+    if (ok) {
+      ledcWrite(i, duty);          // 핀에 붙이기 전에 채널 듀티를 먼저 정해 둔다
+      ledcAttachPin(pin, i);
+    }
 #endif
+    if (!ok) {  // LEDC 실패: 켜짐/꺼짐으로 대신하고 다음 변경 때 다시 시도한다
+      digitalWrite(pin, duty >= 128 ? HIGH : LOW);
+      return;
+    }
     motorPwm[i] = true;
+    return;
   }
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
   ledcWrite(pin, duty);

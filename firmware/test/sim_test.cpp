@@ -445,6 +445,18 @@ static void testGradientMode() {
   CHECK(duties[3] == 100 && duties[5] == 100 && duties[4] == 255, "GRAD WEAK 100: 양옆 100");
   c.onCommand("GRAD WEAK 300", T + 2070);
   CHECK(lastLineIs("ERR,", g) && g == "ERR,GRAD ON|OFF|WEAK 0-255", "범위 밖 값은 ERR");
+  for (const char* bad : {"GRAD WEAK abc", "GRAD WEAK 150abc", "GRAD WEAK 12.9", "GRAD WEAK 1e2", "GRAD WEAK -0", "GRAD WEAK -1", "GRAD WEAK", "GRAD WEAK 256"}) {
+    allLines.clear();  // 이전 줄을 다시 읽지 않도록
+    c.onCommand(bad, T + 2070);
+    char msg[64];
+    snprintf(msg, sizeof(msg), "'%s'는 ERR이고 약한 세기는 그대로", bad);
+    CHECK(lastLineIs("ERR,", g) && g == "ERR,GRAD ON|OFF|WEAK 0-255" && c.belt().weakDuty() == 100, msg);
+  }
+  c.onCommand("GRAD WEAK 0", T + 2071);
+  CHECK(c.belt().weakDuty() == 0, "GRAD WEAK 0은 정상 값");
+  c.onCommand("GRAD WEAK 255", T + 2071);
+  CHECK(c.belt().weakDuty() == 255, "GRAD WEAK 255는 정상 값");
+  c.onCommand("GRAD WEAK 100", T + 2072);
   c.onCommand("GRAD BAD", T + 2070);
   CHECK(lastLineIs("ERR,", g) && c.belt().weakDuty() == 100, "알 수 없는 인자는 ERR, 값은 그대로");
   c.onCommand("GRAD", T + 2080);

@@ -114,7 +114,7 @@ Android 대시보드가 파싱하는 줄은 `STEP`, `GUIDE`, `PHASE`다. 웹 대
 | 단계 | `PHASE,<IDLE\|RECORDING> (복귀 취소)` | `CANCEL` |
 | 안내 | `GUIDE,dir=<0-7>,wp=<node>,remain=<m>m` | 복귀 중 모터 방향이 바뀔 때 |
 | 햅틱 보고 | `HAP,<t_ms>,<mask 2자리 16진>` | 모터 GPIO 마스크가 바뀔 때, 그리고 변화가 없어도 1초마다 |
-| 햅틱 세기 보고 | `HAPD,<t_ms>,<16자리 16진>` | **차등 모드에서만.** 모터 0~7의 듀티(0~255)를 모터당 2자리로 이어 쓴다. `HAP`가 나갈 때 같은 `t_ms`로 뒤따르고, 듀티만 바뀌어도 나간다. 시동 킥은 넣지 않는다. 최대 32바이트 |
+| 햅틱 세기 보고 | `HAPD,<t_ms>,<16자리 16진>` | **차등 모드에서만.** 모터 0~7의 듀티(0~255)를 모터당 2자리로 이어 쓴다. `HAP`가 나갈 때 같은 `t_ms`로 뒤따르고, 듀티만 바뀌어도 나간다. 값은 핀에 낸 **지시 듀티**이며, 약한 모터가 꺼진 상태에서 켜질 때의 시동 킥(30 ms, 최대 듀티)은 넣지 않는다(핀의 순간 듀티와 30 ms 동안 다르다). 최대 32바이트 |
 | 차등 | `GRAD,<ON\|OFF>,weak=<n>` | `GRAD` 명령 응답 |
 | 걸음 | `STEP,<t_ms>,<x>,<y>,<heading>` | `TRACK ON`이고 걸음이 있을 때 |
 | 맞춤 | `SNAP,node=<id>,shift=(dx,dy),<m>m` | 모퉁이 맞춤이 일어났을 때 |
@@ -124,7 +124,7 @@ Android 대시보드가 파싱하는 줄은 `STEP`, `GUIDE`, `PHASE`다. 웹 대
 | 스위치 | `SW,<1-4>,GPIO<pin>` | 허리 스위치 눌림 |
 | 모터 | `MOTOR,DIR,<0-7>` / `MOTOR,OFF` | `DIR` / `OFF` |
 | 차단 | `BLOCK,manual,edge=<a>-<b>,retrace blocked` | 복귀 중 `BLOCK` |
-| 상태 | `STATUS,phase=...,env=IN\|OUT,pos=(x,y),heading=...,nodes=...,edges=...,guide=...,haptic=...` | `STATUS` |
+| 상태 | `STATUS,phase=...,env=IN\|OUT,pos=(x,y),heading=...,nodes=...,edges=...,guide=...,haptic=...,grad=ON\|OFF` | `STATUS` |
 | 덤프 | `POS,...` / `NODE,...` / `EDGE,...` / `ROUTE,...` | `DUMP` |
 | 오류 | `ERR,...` | 잘못된 명령, 복귀 조건 실패 |
 | 경고 | `WARN,graph full - 노드/간선 한도 초과` | 그래프 한도 |
