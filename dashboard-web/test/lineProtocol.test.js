@@ -79,3 +79,14 @@ test('imu format', () => {
   assert.equal(imuLine(1.023, 87.5), 'IMU 1.023 87.5');
   assert.equal(imuLine(0, 0), 'IMU 0.000 0.0');
 });
+
+test('parseHead reads HEAD,<deg> and rejects others', async () => {
+  const { parseHead } = await import('../src/lineProtocol.js');
+  assert.deepEqual(parseHead('HEAD,123.4'), { heading: 123.4 });
+  assert.deepEqual(parseHead(' HEAD,0.0\r'), { heading: 0 });
+  assert.equal(parseHead('HEAD,'), null);
+  assert.equal(parseHead('HEAD,abc'), null);
+  assert.equal(parseHead('HEAD,1,2'), null);
+  assert.equal(parseHead('HEADOFF -15'), null);
+  assert.equal(parseHead('STEP,1,0,0,90'), null);
+});

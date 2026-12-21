@@ -17,6 +17,7 @@ ComebackHome/
 ├─ test/sim_test.cpp       PC 시뮬레이션 테스트 (백트래킹 시나리오는 SELFTEST와 공유)
 ├─ test/step_heading_test.cpp  걸음 헤딩 평균 테스트
 ├─ test/calibration_test.cpp   TEST BEGIN/END, STEPLEN, HEADOFF, CAL 테스트
+├─ test/realtime_test.cpp      HEAD 보고 제한, 복귀 안내 즉시 재계산, 걸음이 안내 헤딩을 안 바꿈
 └─ docs/haptic_spec.md (저장소 루트의 docs/)     햅틱 신호 체계 (다른 팀 공유용)
 ```
 VS Code(PlatformIO)는 폴더를 열고 빌드하면 되고, 보드는 *ESP32 Dev Module*이다. `firmware.ino`는 빈 파일이다. 실제 진입점은 `src/main.cpp`다. BLE만 따로 확인할 때는 `tools/ble_link_test/ble_link_test.ino`를 Arduino IDE로 올린다.
@@ -75,6 +76,7 @@ cd test
 g++ -std=c++17 -O2 -I../src/core sim_test.cpp ../src/core/*.cpp -o sim && ./sim   # -v: 자세한 로그
 g++ -std=c++17 -I../src step_heading_test.cpp -o step_heading && ./step_heading
 g++ -std=c++17 -I../src/core calibration_test.cpp ../src/core/*.cpp -o calibration && ./calibration
+g++ -std=c++17 -I../src/core realtime_test.cpp ../src/core/*.cpp -o realtime && ./realtime
 ```
 
 ## 팀원과 맞춰야 할 것

@@ -234,7 +234,8 @@ function drawPath(snap) {
   // 지금 위치: 방위 화살표(강조색)
   ctx.save();
   ctx.translate(X(e.x), Y(e.y));
-  ctx.rotate(((e.heading || 0) * Math.PI) / 180);
+  // 방향은 순간 헤딩(HEAD)이 있으면 그것, 없으면 마지막 걸음 헤딩. 위치는 걸음(STEP) 기준 그대로
+  ctx.rotate(((snap.liveHeading ?? e.heading ?? 0) * Math.PI) / 180);
   ctx.fillStyle = css('--accent');
   ctx.beginPath();
   ctx.moveTo(0, -r * 2.1); ctx.lineTo(r * 1.4, r * 1.4); ctx.lineTo(0, r * 0.6); ctx.lineTo(-r * 1.4, r * 1.4);

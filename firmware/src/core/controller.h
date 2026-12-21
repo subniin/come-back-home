@@ -27,7 +27,7 @@ class Controller {
 
   // ---- 센서 입력 ----
   void onStep(float headingDeg, uint32_t now);          // 걸음 1회 + 그때 헤딩
-  void onHeading(float headingDeg);                     // 헤딩 갱신 (수시로)
+  void onHeading(float headingDeg, uint32_t now);       // 순간 헤딩 갱신 (IMU마다). 복귀 중이면 안내 즉시 재계산
 
   // ---- 버튼 / 명령 ----
   void onCommand(const char* line, uint32_t now);       // 시리얼/BLE 텍스트 명령
@@ -71,6 +71,7 @@ class Controller {
   void testBegin(const char* id, uint32_t now);
   void testEnd(uint32_t now);
   void calChanged();
+  void reportHeading(uint32_t now);
   bool calBusy(const char* cmd, bool testBegin);
 
   HapticBelt   belt_;
@@ -95,6 +96,9 @@ class Controller {
   float stepLen_ = cfg::STEP_LENGTH_M;  // 런타임 보폭 (STEPLEN)
   float headOff_ = 0;                   // 헤딩 오프셋(도) (HEADOFF) - 센서 입력 지점에서 한 번만 더함
   CalSaveFn calSave_ = nullptr;
+  bool     headReported_ = false;  // HEAD 보고 (reportHeading)
+  uint32_t lastHeadMs_ = 0;
+  float    lastHeadDeg_ = 0;
   uint32_t missions_ = 0;
   bool  testOn_ = false;                // TEST BEGIN ~ END 사이
   char  testId_[32] = {0};

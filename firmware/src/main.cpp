@@ -249,7 +249,7 @@ void handleSwitches(uint32_t now) {
 void feedImu(float acc, float head, uint32_t now) {
   static uint32_t seenMission = 0;
   if (ctrl.missions() != seenMission) { seenMission = ctrl.missions(); stepHead.reset(); }
-  ctrl.onHeading(head);
+  ctrl.onHeading(head, now);
   stepHead.add(head);
   if (stepDet.update(acc, now)) ctrl.onStep(stepHead.onStep(head, now), now);
 }

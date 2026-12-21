@@ -72,27 +72,46 @@ void Controller::tick(uint32_t now) {
 }
 
 // =============================== 센서 ===============================
-void Controller::onHeading(float h) { heading_ = wrap360(h + headOff_); }
-
-void Controller::onStep(float h, uint32_t now) {
+// 순간 헤딩(IMU마다): 안내용 heading_ 갱신 → 복귀 중이면 곧바로 안내 재계산 + HEAD 보고(대시보드 화살표)
+void Controller::onHeading(float h, uint32_t now) {
   heading_ = wrap360(h + headOff_);
+  if (phase_ == Phase::RETURNING) updateGuidance(now);  // 100ms 타이머를 기다리지 않음. 섹터 히스테리시스는 그대로
+  reportHeading(now);
+}
+
+// HEAD,<deg>: TRACK ON일 때, 최대 10Hz(HEAD_MIN_MS)이고 2° 이상 바뀌었거나 1초가 지났을 때만
+void Controller::reportHeading(uint32_t now) {
+  if (!track_) return;
+  uint32_t dt = now - lastHeadMs_;
+  if (headReported_ && (dt < cfg::HEAD_MIN_MS ||
+                        (fabsf(wrap180(heading_ - lastHeadDeg_)) < cfg::HEAD_DEADBAND_DEG && dt < cfg::HEAD_HEARTBEAT_MS)))
+    return;
+  headReported_ = true;
+  lastHeadMs_ = now;
+  lastHeadDeg_ = heading_;
+  logf("HEAD,%.1f", heading_);
+}
+
+// 걸음: h는 걸음 헤딩 평균(기록용). 위치·STEP·경로 기록에만 쓰고, 안내용 heading_은 바꾸지 않는다
+void Controller::onStep(float h, uint32_t now) {
   if (phase_ == Phase::IDLE) return;
+  float sh = wrap360(h + headOff_);
   float px = x_, py = y_;
-  x_ += stepLen_ * sinf(heading_ * DEG2RAD);
-  y_ += stepLen_ * cosf(heading_ * DEG2RAD);
+  x_ += stepLen_ * sinf(sh * DEG2RAD);
+  y_ += stepLen_ * cosf(sh * DEG2RAD);
   steps_++;
   distM_ += stepLen_;
   // 복귀 중에도 기록 유지: 실제로 걸은 길이므로 그래프에 추가해도 안전 (취소 후 재진입 대비)
   if (phase_ == Phase::RECORDING || phase_ == Phase::RETURNING) {
-    rec_.onStep(px, py, x_, y_, heading_);
+    rec_.onStep(px, py, x_, y_, sh);
     if (rec_.full()) logf("WARN,graph full - 노드/간선 한도 초과");
   }
-  if (track_) logf("STEP,%lu,%.2f,%.2f,%.1f", (unsigned long)now, x_, y_, heading_);
+  if (track_) logf("STEP,%lu,%.2f,%.2f,%.1f", (unsigned long)now, x_, y_, sh);
   if (phase_ == Phase::RETURNING) {
     // 누적 오차 보정: 실제로 꺾은 지점이 기록된 모퉁이 근처면 위치를 그 모퉁이 기준으로 맞춤
     float dx = 0, dy = 0;
     int node = -1;
-    if (guide_.cornerSnap(px, py, heading_, dx, dy, node) && snapOn_) {
+    if (guide_.cornerSnap(px, py, sh, dx, dy, node) && snapOn_) {
       x_ += dx;
       y_ += dy;
       snapCount_++;
@@ -269,8 +288,13 @@ void Controller::onCommand(const char* line, uint32_t now) {
   else if (eq(c, "SIM") && n >= 2) {
     const char* s = tok[1];
     // 헤딩을 안 주면 지금 헤딩. heading_에는 오프셋이 이미 들어 있으니 빼고 넘긴다(onStep이 다시 더함)
-    if (eq(s, "STEP")) { int k = (int)num(3, 1); for (int i = 0; i < k; i++) onStep((float)num(2, wrap360(heading_ - headOff_)), now); }
-    else if (eq(s, "HEAD")) onHeading((float)num(2, 0));
+    // 실제 IMU처럼 순간 헤딩을 먼저 넣고 걸음 (n걸음이면 매 걸음 같은 헤딩)
+    if (eq(s, "STEP")) {
+      int k = (int)num(3, 1);
+      float h = (float)num(2, wrap360(heading_ - headOff_));
+      for (int i = 0; i < k; i++) { onHeading(h, now); onStep(h, now); }
+    }
+    else if (eq(s, "HEAD")) onHeading((float)num(2, 0), now);
   }
   // ---- PDR 백트래킹 자가 테스트 (센서/모터 불필요, 현재 미션에 영향 없음) ----
   else if (eq(c, "SELFTEST")) {
@@ -325,7 +349,11 @@ void Controller::onCommand(const char* line, uint32_t now) {
   else if (eq(c, "SNAP") && n >= 2) { snapOn_ = eq(tok[1], "ON"); logf("SNAP,%s", snapOn_ ? "ON" : "OFF"); }
   else if (eq(c, "STATUS")) status();
   else if (eq(c, "DUMP"))   dump();
-  else if (eq(c, "TRACK") && n >= 2) { track_ = eq(tok[1], "ON"); logf("TRACK,%s", track_ ? "ON" : "OFF"); }
+  else if (eq(c, "TRACK") && n >= 2) {
+    track_ = eq(tok[1], "ON");
+    headReported_ = false;  // 켜면 다음 헤딩을 바로 HEAD로 보고
+    logf("TRACK,%s", track_ ? "ON" : "OFF");
+  }
   else logf("ERR,unknown command: %s", c);
 }
 

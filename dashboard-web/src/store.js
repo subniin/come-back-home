@@ -1,4 +1,4 @@
-import { parseGuide, parseHap, parseHapd, parsePhase, parseStatus, parseStep } from './lineProtocol.js';
+import { parseGuide, parseHap, parseHapd, parseHead, parsePhase, parseStatus, parseStep } from './lineProtocol.js';
 
 export const STALE_MS = 2500;
 export const PENDING_MS = 1500;
@@ -77,6 +77,7 @@ export function createStore() {
     phaseStale: false,
     guide: null,
     steps: [],
+    liveHeading: null, // { heading, recvAt }: 마지막 HEAD. 화살표는 이것을 먼저 쓴다
     pending: null,
     rttSamples: [],
     lastCommand: null,
@@ -126,6 +127,7 @@ export function createStore() {
     state.phaseStale = false;
     state.guide = null;
     state.steps = [];
+    state.liveHeading = null;
     state.replaySource = null;
   }
 
@@ -145,6 +147,7 @@ export function createStore() {
   function onDisconnect() {
     state.connected = false;
     state.connecting = false;
+    state.liveHeading = null; // 끊긴 뒤 옛 화살표 방향을 보이지 않게 (재연결하면 HEAD가 다시 온다)
     resetHaptic();
   }
 
@@ -262,6 +265,12 @@ export function createStore() {
           state.mismatchSince = recvAt;
         }
       }
+      return;
+    }
+
+    const head = parseHead(line);
+    if (head) {
+      state.liveHeading = { heading: head.heading, recvAt };
       return;
     }
 
@@ -431,6 +440,8 @@ export function createStore() {
       phaseStale: state.phaseStale,
       guide: state.guide,
       steps: state.steps,
+      // 순간 헤딩(HEAD). 2.5초 넘게 안 오면(옛 펌웨어, TRACK OFF, 끊김) null → 화살표는 마지막 STEP 헤딩
+      liveHeading: state.liveHeading && now - state.liveHeading.recvAt <= STALE_MS ? state.liveHeading.heading : null,
       hapHistory: state.hapHistory,
       gradient,
       hapdMissing: gradBroken,

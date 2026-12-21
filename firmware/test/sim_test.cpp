@@ -43,9 +43,12 @@ static void logFn(const char* s) {
 static uint32_t T = 0;
 static float noise(float amp) { return amp * ((rand() / (float)RAND_MAX) * 2 - 1); }
 
+// 실제 펌웨어(main.cpp feedImu)처럼 순간 헤딩을 먼저 넣고 걸음
+static void stepAt(Controller& c, float h, uint32_t t) { c.onHeading(h, t); c.onStep(h, t); }
+
 // 진입: heading 방향으로 n걸음 (헤딩 노이즈 포함)
 static void walk(Controller& c, float heading, int n, float noiseDeg = 4) {
-  for (int i = 0; i < n; i++) { T += 600; c.onStep(wrap360(heading + noise(noiseDeg)), T); c.tick(T); }
+  for (int i = 0; i < n; i++) { T += 600; stepAt(c, wrap360(heading + noise(noiseDeg)), T); c.tick(T); }
 }
 
 // 피험자가 진동만 보고 따라간다고 가정: 울리는 모터 방향으로 몸을 돌리고 한 걸음
@@ -58,7 +61,7 @@ static int followGuidance(Controller& c, float& heading, int maxSteps, int block
     uint8_t d = c.guideDir();
     if (d < 8) heading = wrap360(heading + d * 45.0f + noise(10));
     T += 450;
-    c.onStep(heading, T);
+    stepAt(c, heading, T);
   }
   return steps;
 }
@@ -194,7 +197,7 @@ static float driftReturn(bool snap, int& snaps, bool& arrived) {
       ty += TRUE_STEP * cosf(back * DEG2RAD);
       done += TRUE_STEP;
       T += 500;
-      c.onStep(wrap360(back + BIAS), T);
+      stepAt(c, wrap360(back + BIAS), T);
       c.tick(T);
     }
   }

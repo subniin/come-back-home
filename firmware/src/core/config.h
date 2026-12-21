@@ -43,7 +43,12 @@ constexpr uint32_t STEP_HEADING_GAP_MS = 1500; // 걸음 사이가 이보다 길
 
 // ---------------- 복귀 안내 ----------------
 constexpr float    ARRIVE_RADIUS_M  = 1.0f;  // 웨이포인트 도달 판정 반경
-constexpr uint32_t GUIDE_UPDATE_MS  = 100;   // 안내 방향 재계산 주기
+constexpr uint32_t GUIDE_UPDATE_MS  = 100;   // 안내 방향 재계산 주기 (헤딩이 오면 그때도 바로 재계산)
+
+// ---------------- 실시간 헤딩 보고 (HEAD, 대시보드 화살표용) ----------------
+constexpr uint32_t HEAD_MIN_MS        = 100;   // 최대 10Hz
+constexpr float    HEAD_DEADBAND_DEG  = 2.0f;  // 이만큼 바뀌어야 보고
+constexpr uint32_t HEAD_HEARTBEAT_MS  = 1000;  // 안 바뀌어도 이 주기로 한 번
 
 // ---------------- 메모리 ----------------
 constexpr int MAX_NODES = 128;

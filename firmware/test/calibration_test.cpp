@@ -72,12 +72,12 @@ int main() {
   CHECK(c.headOff() == 90, "범위 밖 거부");
   c.onCommand("TEST BEGIN t04", t);
   c.onStep(0, t += 600);  // 입력 0° + 오프셋 90° = 동쪽, 오프셋은 한 번만
-  CHECK(c.heading() == 90 && fabsf(c.x() - 0.5f) < 1e-3f && fabsf(c.y()) < 1e-3f, "step 헤딩에 오프셋 1회");
-  c.onHeading(300);
+  CHECK(fabsf(c.x() - 0.5f) < 1e-3f && fabsf(c.y()) < 1e-3f, "step 헤딩에 오프셋 1회");
+  c.onHeading(300, t);
   CHECK(fabsf(c.heading() - 30) < 1e-3f, "onHeading 0~360 정규화 (300+90=30)");
   c.onCommand("TEST END", t);
   c.onCommand("HEADOFF -90", t);
-  c.onHeading(10);
+  c.onHeading(10, t);
   CHECK(fabsf(c.heading() - 280) < 1e-3f, "음수 오프셋 정규화");
 
   printf("[CAL]\n");
