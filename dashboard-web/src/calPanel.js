@@ -137,8 +137,16 @@ export function createCalPanel({ $, send, warn }) {
       // 펌웨어가 거절한 보정·테스트 명령은 조용히 넘기지 않는다
       const busy = BUSY_RE.exec(String(line ?? ''));
       if (busy) {
-        const what = busy[1] === 'TEST' ? '테스트를 시작하지' : '보정값을 바꾸지';
-        const msg = `벨트가 ${busy[2] === 'RETURNING' ? '복귀 안내' : '경로 기록'} 중이라 ${what} 않았어요. 미션을 끝내거나(도착·경로 없음) 테스트를 종료한 뒤 다시 하세요`;
+        const where = { RETURNING: '복귀 안내 중', RECORDING: '경로 기록 중', TEST: '테스트 중', ARRIVED: '도착 상태', NO_ROUTE: '경로 없음 상태' }[busy[2]] || busy[2];
+        const what = { TEST: '테스트를 시작하지', RETURN: '복귀를 시작하지' }[busy[1]] || '보정값을 바꾸지';
+        // 보정값은 IDLE에서만 바뀐다. IDLE은 테스트 종료(TEST END) 뒤에 된다
+        const how = busy[1] === 'TEST'
+          ? '미션을 끝낸 뒤(도착·경로 없음) 다시 시작하세요'
+          : busy[2] === 'TEST' ? '테스트를 종료한 뒤 적용하세요'
+            : busy[2] === 'ARRIVED' || busy[2] === 'NO_ROUTE'
+              ? '테스트를 시작·종료해 대기(IDLE) 상태로 만든 뒤 적용하세요'
+              : '먼저 미션을 끝내고(도착·경로 없음) 테스트를 시작·종료해 대기(IDLE) 상태로 만든 뒤 적용하세요';
+        const msg = `벨트가 지금 ${where}입니다. ${what} 않았어요. ${how}`;
         setState(msg);
         warn(msg);
         return;

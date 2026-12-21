@@ -208,3 +208,15 @@ test('cancel keeps the recorded path; only a new START clears it', () => {
   store.onLine('PHASE,RECORDING', 60);
   assert.equal(store.state.steps.length, 0);
 });
+
+test('PHASE,IDLE (test end or abort) clears the path like a new START', () => {
+  const store = createStore();
+  store.onConnect({});
+  store.onLine('PHASE,RECORDING', 10);
+  store.onLine('STEP,1,0.0,0.7,0.0', 20);
+  store.onLine('STEP,2,0.0,1.4,0.0', 30);
+  assert.equal(store.state.steps.length, 2);
+  store.onLine('PHASE,IDLE', 40);
+  assert.equal(store.state.phase, 'IDLE');
+  assert.equal(store.state.steps.length, 0);
+});

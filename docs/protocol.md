@@ -90,9 +90,13 @@ IMU <accG> <headDeg>
 | `HEADOFF <deg>` | 헤딩 오프셋(-180~180). 모든 헤딩에 더함. NVS에 저장, 응답 `CAL,headoff=<deg>` |
 | `CAL` / `CAL RESET` | 현재 보정값 `CAL,steplen=..,headoff=..` 출력 / 기본값(config.h 보폭, 오프셋 0)으로 복원 후 출력 |
 
-**미션 중 거절.** 기록한 경로와 복귀가 같은 보폭·오프셋을 쓰도록, `RETURNING`이거나 테스트가 아닌 `RECORDING`이면 `STEPLEN`, `HEADOFF`, `CAL RESET`, `TEST BEGIN`을 바꾸지 않고 `ERR,BUSY,<STEPLEN|HEADOFF|CAL|TEST>,<단계>`로 답한다. `IDLE`, `ARRIVED`, `NO_ROUTE`, 테스트 중에는 받는다. `CAL`(조회)은 언제나 받는다. 테스트가 아닌 기록 중에 보정하려면 미션을 끝내야 한다(복귀해서 도착, 또는 `BLOCK`으로 경로 없음).
+**보정 잠금.** 기록한 경로·테스트 걸음이 한 가지 보폭·오프셋만 쓰도록 단계별로 막는다. 거절하면 값을 바꾸지 않고 `ERR,BUSY,<STEPLEN|HEADOFF|CAL|TEST|RETURN>,<단계>`로 답한다(테스트 중이면 단계 자리에 `TEST`).
+- `STEPLEN`, `HEADOFF`, `CAL RESET`: **`IDLE`에서만** 받는다. 테스트 중, `RECORDING`, `RETURNING`, `ARRIVED`, `NO_ROUTE`에서는 거절한다(`ARRIVED`/`NO_ROUTE`에서 바꾸고 `CANCEL`하면 같은 기록이 다른 값으로 이어지기 때문). `IDLE`은 부팅 직후와 `TEST END`(또는 테스트 중 BOOT 짧게) 뒤에 된다. 그래서 보정은 "테스트 → `TEST END` → 적용" 순서로 한다. 실제 미션 뒤라면 도착·경로 없음에서 `TEST BEGIN` → `TEST END`로 `IDLE`을 만든다.
+- `TEST BEGIN`: `IDLE`, `ARRIVED`, `NO_ROUTE`, 테스트 중(재시작)에 받는다. `RETURNING`과 테스트가 아닌 `RECORDING`에서는 거절한다.
+- 테스트 중 `RETURN`(허리 스위치 2번 포함)은 `ERR,BUSY,RETURN,TEST - TEST END 먼저`로 거절한다. 테스트는 `RECORDING` 안에서만 열려 있다.
+- `CAL`(조회)은 언제나 받는다.
 
-**테스트 중 START.** `START`(허리 스위치 1번, BOOT 짧게 포함)가 테스트 중에 오면 먼저 `TESTLOG,END,<id>,<ms>,ABORTED`를 내고 새 미션을 시작한다. `TESTSUM`은 없다. 대시보드 수집기는 이 줄로 테스트를 닫는다.
+**테스트 중 START·BOOT.** `START`(허리 스위치 1번)가 테스트 중에 오면 먼저 `TESTLOG,END,<id>,<ms>,ABORTED`를 내고 새 미션을 시작한다. BOOT 짧게는 테스트 중이면 복귀를 시작하지 않고 `TESTLOG,END,<id>,<ms>,ABORTED` + `PHASE,IDLE`로 테스트만 끝낸다. 둘 다 `TESTSUM`은 없고, 대시보드 수집기는 이 줄로 테스트를 닫는다. 새 미션(`START`/`TEST BEGIN`)마다 걸음 헤딩 평균도 비운다.
 
 **NVS.** 저장 실패(`putFloat`)면 `ERR,CAL save failed - 재부팅 후 이전 값`(RAM 값은 적용됨). 부팅 때 읽은 값이 범위 밖이거나 NaN이면 그 값만 기본값으로 쓰고 `WARN,CAL NVS 값이 범위 밖이라 기본값 사용`.
 
@@ -119,7 +123,7 @@ IMU <accG> <headDeg>
 1. 테스트 이름을 넣고 **테스트 시작** → 직선으로 걷는다(출발점이 원점, x 동쪽, y 북쪽, 헤딩 0=북 시계 방향) → **테스트 종료**.
 2. 실제 걸은 거리(m)를 넣는다. 직선이면 실제 종점 x·y 또는 실제 진행 방향(°)도 넣는다. 직선이 아니면 경로를 "직선 아님"으로 둔다(헤딩 권장값 없음).
 3. 결과 표: 거리 오차 %, 종점 오차 m, 헤딩 평균·표준편차·오프셋 오차, 걸음 간격 이상치. 입력이 모자라면 값 대신 이유가 나온다.
-4. 권장값: `steplen_new = 실제 거리 ÷ 검출 걸음 수(TESTSUM steps)`(보폭이 일정하면 `적용 보폭 × 실제 거리 ÷ 측정 거리`와 같고, 테스트 중 보폭이 바뀌어도 맞다), `headoff_new = 적용 오프셋 + (실제 방향 − STEP 헤딩 원형 평균)`. STEP 헤딩 원형 표준편차가 15°를 넘으면 `HEADOFF`를 권장하지 않는다. **적용**을 누르면 `STEPLEN`, `HEADOFF`, `CAL`을 차례로 보낸다. 벨트가 미션 중이라 `ERR,BUSY`로 거절하면 패널 상태와 알림에 이유가 나온다. **CAL RESET**은 기본값으로 되돌린다.
+4. 권장값: `steplen_new = 실제 거리 ÷ 검출 걸음 수(TESTSUM steps)`(보폭이 일정하면 `적용 보폭 × 실제 거리 ÷ 측정 거리`와 같고, 테스트 중 보폭이 바뀌어도 맞다), `headoff_new = 적용 오프셋 + (실제 방향 − STEP 헤딩 원형 평균)`. STEP 헤딩 원형 표준편차가 15°를 넘으면 `HEADOFF`를 권장하지 않는다. **적용**을 누르면 `STEPLEN`, `HEADOFF`, `CAL`을 차례로 보낸다. 벨트가 `IDLE`이 아니라 `ERR,BUSY`로 거절하면 패널 상태와 알림에 이유와 할 일이 나온다. `TEST END` 직후에는 `IDLE`이라 바로 적용된다. `PHASE,IDLE`이 오면 대시보드 지도 경로는 비워지고, 테스트 결과는 보정 패널에 남는다. **CAL RESET**은 기본값으로 되돌린다.
 5. **이력에 저장**하면 브라우저 `localStorage`(`cbh.calibration.history.v1`, 최대 30개)에 남는다. 체크한 테스트는 합산해(보폭은 거리 가중 평균, 헤딩은 원형 평균, 표준편차 함께) 권장값을 만든다. 걸음 간격 이상치가 있는 테스트는 합산에서 빼고 그 사실을 권장값 옆에 적는다. **JSON 복사**로 내보낸다(다운로드 없음).
 
 `HEADOFF`의 의미: 폰 센싱 앱은 켤 때마다 약 2초 동안 자북에 다시 맞추므로, 헤딩 오차는 앱 세션마다 달라진다. 센싱 앱을 다시 켰으면 `HEADOFF`를 다시 잰다. 상수 오프셋은 기록과 복귀에 똑같이 들어가 되짚기 안내에서는 상쇄되므로, `HEADOFF`는 주로 화면·지도 방향 맞춤용이다. 자이로 드리프트(시간에 따라 변하는 헤딩 오차)는 보정하지 않는다(알려진 한계).
@@ -149,7 +153,7 @@ Android 대시보드가 파싱하는 줄은 `STEP`, `GUIDE`, `PHASE`다. 웹 대
 | 맞춤 | `SNAP,ON` / `SNAP,OFF` | `SNAP` 명령 |
 | 추적 | `TRACK,ON` / `TRACK,OFF` | `TRACK` 명령 |
 | 테스트 | `TESTLOG,BEGIN,<id>,<ms>` / `TESTLOG,END,<id>,<ms>` | `TEST BEGIN` / `TEST END` |
-| 테스트 | `TESTLOG,END,<id>,<ms>,ABORTED` | 테스트 중 `START`·`TEST BEGIN`. `TESTSUM` 없음 |
+| 테스트 | `TESTLOG,END,<id>,<ms>,ABORTED` | 테스트 중 `START`·`TEST BEGIN`·BOOT 짧게. `TESTSUM` 없음 |
 | 테스트 | `TESTSUM,<id>,steps=<n>,x=<m>,y=<m>,head=<deg>,dist=<m>,steplen=<m>,headoff=<deg>,snap=<0\|1>` | `TEST END`. dist = 걸음 누적 이동거리, x/y = 원점 기준 현재 위치 |
 | 보정 | `CAL,steplen=<m>` / `CAL,headoff=<deg>` / `CAL,steplen=..,headoff=..` | `STEPLEN` / `HEADOFF` / `CAL` |
 | 모드 | `ENV,INDOOR` / `ENV,OUTDOOR` | 스위치·BOOT 길게 |
@@ -159,7 +163,7 @@ Android 대시보드가 파싱하는 줄은 `STEP`, `GUIDE`, `PHASE`다. 웹 대
 | 상태 | `STATUS,phase=...,env=IN\|OUT,pos=(x,y),heading=...,nodes=...,edges=...,guide=...,haptic=...,grad=ON\|OFF` | `STATUS` |
 | 덤프 | `POS,...` / `NODE,...` / `EDGE,...` / `ROUTE,...` | `DUMP` |
 | 오류 | `ERR,...` | 잘못된 명령, 복귀 조건 실패 |
-| 오류 | `ERR,BUSY,<명령>,<단계>` | 미션 중 `STEPLEN`/`HEADOFF`/`CAL RESET`/`TEST BEGIN` |
+| 오류 | `ERR,BUSY,<명령>,<단계>` | `IDLE` 밖의 `STEPLEN`/`HEADOFF`/`CAL RESET`, 복귀·기록 중 `TEST BEGIN`, 테스트 중 `RETURN` |
 | 오류 | `ERR,CAL save failed - 재부팅 후 이전 값` | NVS 저장 실패 |
 | 경고 | `WARN,graph full - 노드/간선 한도 초과` | 그래프 한도 |
 | 경고 | `WARN,CAL NVS 값이 범위 밖이라 기본값 사용` | 부팅 때 NVS 값 이상 |
@@ -181,7 +185,7 @@ Android 대시보드가 파싱하는 줄은 `STEP`, `GUIDE`, `PHASE`다. 웹 대
 | 스위치 2 | GPIO 19 | `RETURN` |
 | 스위치 3 | GPIO 21 | 실내↔실외 전환 |
 | 스위치 4 | GPIO 22 | `CANCEL` |
-| BOOT | GPIO 0 | 짧게: 대기→기록→복귀→취소. 길게 1.5초: 실내↔실외 |
+| BOOT | GPIO 0 | 짧게: 대기→기록→복귀→취소(테스트 중이면 테스트 중단 → 대기). 길게 1.5초: 실내↔실외 |
 
 시리얼: 115200, 줄 끝 LF.
 
@@ -208,4 +212,4 @@ GPS는 BLE로 보내지 않는다.
 | v1.1 | 2026-12-20 | `HAP` 모터 GPIO 보고 추가. 웹 대시보드용 |
 | v1.2 | 2026-12-21 | `GRAD` 명령과 `HAPD` 세기 보고 추가(기본 꺼짐, 기존 줄은 그대로) |
 | v1.3 | 2026-12-21 | PR #11: `TEST BEGIN/END`, `TESTLOG`/`TESTSUM`, `STEPLEN`, `HEADOFF`, `CAL`(NVS 저장). PR #12: 새 웹 대시보드에 보정 패널 이식 |
-| v1.4 | 2026-12-21 | PR #13: 미션 중 보정 변경 거절(`ERR,BUSY`), `TEST END` 후 `IDLE`, 테스트 중 `START`는 `TESTLOG,END,..,ABORTED`, `TEST BEGIN`이 `TRACK ON`, NVS 저장 실패·부팅 값 검증, `IMU` nan/inf 무시, 테스트 id 8자(BLE 20바이트), 보폭 권장식 `실제 거리 ÷ 걸음 수`, 헤딩 표준편차·걸음 간격 이상치 게이트 |
+| v1.4 | 2026-12-21 | PR #13: 보정값 변경은 `IDLE`에서만(`ERR,BUSY`), `TEST END` 후 `IDLE`, 테스트 중 `START`·BOOT 짧게는 `TESTLOG,END,..,ABORTED`(BOOT는 `IDLE`로), 테스트 중 `RETURN` 거절, 미션 시작 때 걸음 헤딩 평균 초기화, `TEST BEGIN`이 `TRACK ON`, NVS 저장 실패·부팅 값 검증, `IMU` nan/inf 무시, 테스트 id 8자(BLE 20바이트), 보폭 권장식 `실제 거리 ÷ 걸음 수`, 헤딩 표준편차·걸음 간격 이상치 게이트 |

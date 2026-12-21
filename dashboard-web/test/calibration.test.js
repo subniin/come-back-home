@@ -218,14 +218,18 @@ test('simulator refuses calibration mid-mission like the firmware', async () => 
   sim.command('RETURN');
   sim.command('STEPLEN 0.8');
   assert.equal(lines.at(-1), 'ERR,BUSY,STEPLEN,RETURNING');
-  sim.command('SIM STEP 180 2'); // 출발점 도착 → ARRIVED: 미션이 끝났으니 다시 허용
+  sim.command('SIM STEP 180 2'); // 출발점 도착 → ARRIVED
   assert.ok(lines.some((l) => l.startsWith('PHASE,ARRIVED')));
+  sim.command('HEADOFF 5'); // ARRIVED에서도 보정값은 거절 (CANCEL로 기록이 이어질 수 있음)
+  assert.equal(lines.at(-1), 'ERR,BUSY,HEADOFF,ARRIVED');
   lines.length = 0;
-  sim.command('TEST BEGIN t2');
+  sim.command('TEST BEGIN t2'); // TEST BEGIN은 새 경로라 ARRIVED에서 허용
   assert.ok(lines.includes('TRACK,ON'));
   assert.ok(lines.some((l) => l.startsWith('TESTLOG,BEGIN,t2,')));
-  sim.command('STEPLEN 0.65'); // 테스트 중 허용
-  assert.equal(lines.at(-1), 'CAL,steplen=0.650');
+  sim.command('STEPLEN 0.65'); // 테스트 중에도 거절
+  assert.equal(lines.at(-1), 'ERR,BUSY,STEPLEN,TEST');
+  sim.command('RETURN'); // 테스트 경로로 복귀 안 함
+  assert.equal(lines.at(-1), 'ERR,BUSY,RETURN,TEST - TEST END 먼저');
   sim.command('TEST BEGIN t2b'); // 테스트 재시작 → 이전 테스트 중단 표시
   assert.ok(lines.some((l) => /^TESTLOG,END,t2,\d+,ABORTED$/.test(l)));
   sim.command('TEST END');

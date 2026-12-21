@@ -41,6 +41,8 @@ class StepHeading {
     s_[1] += sinf(r);
     c_[1] += cosf(r);
   }
+  // 미션 시작 때 호출: 이전 미션의 샘플과 걸음 시각을 버린다 (다음 걸음은 첫 걸음처럼 지금 헤딩)
+  void reset() { *this = StepHeading(); }
   float onStep(float fallbackDeg, uint32_t nowMs) {
     bool gap = !stepped_ || nowMs - lastMs_ > cfg::STEP_HEADING_GAP_MS;
     stepped_ = true;

@@ -8,6 +8,7 @@
 //  - 센서 연결 전에도 시리얼 모니터(115200, 줄바꿈 LF)에서 SIM 명령으로 전체 흐름 확인 가능
 // ============================================================================
 #include <Arduino.h>
+#include <math.h>  // isfinite (Arduino.h에 기대지 않음)
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLEUtils.h>
@@ -244,6 +245,15 @@ void handleSwitches(uint32_t now) {
   }
 }
 
+// IMU 샘플 하나: 새 미션(START/TEST BEGIN)이 시작됐으면 걸음 헤딩 평균부터 비운다
+void feedImu(float acc, float head, uint32_t now) {
+  static uint32_t seenMission = 0;
+  if (ctrl.missions() != seenMission) { seenMission = ctrl.missions(); stepHead.reset(); }
+  ctrl.onHeading(head);
+  stepHead.add(head);
+  if (stepDet.update(acc, now)) ctrl.onStep(stepHead.onStep(head, now), now);
+}
+
 // 줄 하나 처리 (시리얼/BLE 공용)
 // IMU <accG> <headDeg>: 50Hz 센서 입력이라 로그 없이 조용히 처리, 잘못된 줄은 무시
 // 그 외 줄: 텍스트 명령으로 ctrl에 넘김
@@ -256,9 +266,7 @@ void handleLine(const char* line, uint32_t now) {
     p = end;
     float head = strtof(p, &end);
     if (end == p || !isfinite(acc) || !isfinite(head)) return;  // nan/inf가 위치를 망가뜨리지 않게
-    ctrl.onHeading(head);
-    stepHead.add(head);
-    if (stepDet.update(acc, now)) ctrl.onStep(stepHead.onStep(head, now), now);
+    feedImu(acc, head, now);
     return;
   }
   ctrl.onCommand(line, now);
@@ -291,9 +299,7 @@ void loop() {
     lastImu = now;
     float acc, head;
     if (readImu(acc, head)) {
-      ctrl.onHeading(head);
-      stepHead.add(head);
-      if (stepDet.update(acc, now)) ctrl.onStep(stepHead.onStep(head, now), now);
+      feedImu(acc, head, now);
     }
   }
   // 3) 버튼

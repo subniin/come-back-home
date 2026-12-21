@@ -333,6 +333,10 @@ export function createSimulator(onLine) {
           emit('ERR,RECORDING 상태에서만 복귀 시작 가능');
           return;
         }
+        if (testId) {
+          emit('ERR,BUSY,RETURN,TEST - TEST END 먼저');
+          return;
+        }
         phase = 'RETURNING';
         retrace = [...path].reverse();
         retraceIdx = 0;
@@ -446,15 +450,16 @@ export function createSimulator(onLine) {
         return;
       }
       // 보정·테스트 명령. 펌웨어와 같은 응답 줄을 만든다
-      // 미션 중(복귀 중, 테스트가 아닌 기록 중)에는 보정값 변경과 TEST BEGIN을 거절한다
-      const busy = (name) => {
-        if (phase !== 'RETURNING' && !(phase === 'RECORDING' && !testId)) return false;
-        emit(`ERR,BUSY,${name},${phase}`);
+      // 펌웨어와 같은 잠금: 보정값은 IDLE에서만, TEST BEGIN은 복귀 중·테스트 아닌 기록 중에만 거절
+      const busy = (name, testBegin = false) => {
+        const ok = testBegin ? phase !== 'RETURNING' && !(phase === 'RECORDING' && !testId) : phase === 'IDLE';
+        if (ok) return false;
+        emit(`ERR,BUSY,${name},${testId ? 'TEST' : phase}`);
         return true;
       };
       const tb = /^TEST\s+BEGIN\s+(\S+)$/i.exec(c);
       if (tb) {
-        if (busy('TEST')) return;
+        if (busy('TEST', true)) return;
         this.command('START');
         emit('TRACK,ON');
         testId = tb[1];
