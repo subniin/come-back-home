@@ -3,202 +3,174 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0a0e13">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#121417">
   <title>Come Back Home · 진동 벨트 실시간 화면</title>
   <link rel="icon" href="data:,">
+  <link rel="preload" href="./fonts/Pretendard.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <div class="head">
+  <div class="bar">
   <header class="top">
-    <div class="brand">
-      <h1>Come Back Home</h1>
-      <p>허리 진동 벨트 · 실시간 보고 화면</p>
-    </div>
-
+    <p class="brand">Come Back Home</p>
+    <nav class="tabs" aria-label="페이지 안 이동">
+      <a href="#now">현재</a><a href="#log">최근 5초</a><a href="#motors">모터</a><a href="#how">작동 원리</a>
+    </nav>
     <!-- 출처 표시: 항상 보이며 끌 수 없다. 색뿐 아니라 글자와 모양으로도 구분한다. -->
     <div id="sourceBadge" class="badge off" role="status" aria-live="polite">
       <span class="badge-mark" aria-hidden="true"></span>
-      <span class="badge-text">
-        <strong id="badgeLabel">연결 안 됨</strong>
-        <span id="badgeNote">실시간 연결 아님</span>
-      </span>
+      <span class="badge-text"><strong id="badgeLabel">연결 안 됨</strong> <span id="badgeNote">실시간 연결 아님</span></span>
     </div>
-
-    <div class="top-actions">
-      <button type="button" id="btnConnect" class="btn primary">벨트 연결</button>
-      <button type="button" id="btnDisconnect" class="btn">연결 끊기</button>
-      <button type="button" id="btnSim" class="btn">시뮬레이션</button>
-      <button type="button" id="btnPresent" class="btn" aria-pressed="false">큰 화면</button>
-    </div>
+    <p id="warnBanner" class="warn hidden" role="alert"></p>
   </header>
-
-  <p id="warnBanner" class="warn hidden" role="alert"></p>
+  <div class="conn">
+    <button type="button" id="btnConnect" class="btn">벨트 연결</button>
+    <button type="button" id="btnDisconnect" class="btn">연결 끊기</button>
+    <button type="button" id="btnSim" class="btn">시뮬레이션</button>
+    <button type="button" id="btnPresent" class="btn" aria-pressed="false">큰 화면</button>
+  </div>
   </div>
 
-  <main class="layout">
-    <section class="stage" aria-label="3D 벨트">
-      <div class="stage-view">
-        <canvas id="beltCanvas" aria-label="3D 벨트. 켜진 모터는 빨갛게 표시됩니다"></canvas>
-        <div id="labelLayer" class="label-layer" aria-hidden="true"></div>
-        <p id="modelError" class="model-error hidden" role="alert"></p>
-        <div class="stage-tools">
-          <span class="drag-hint">끌어서 돌려 보기</span>
-          <button type="button" id="btnResetView" class="btn small" disabled>원위치</button>
-        </div>
+  <main>
+    <section class="hero" id="now" aria-labelledby="nowTitle">
+      <div class="say">
+        <h1 id="nowTitle">연결 안 됨</h1>
+        <p id="nowSub">벨트 연결을 누르거나 시뮬레이션을 시작하세요</p>
       </div>
-      <ol id="motorList" class="motor-list" aria-label="모터 8개 상태"></ol>
-      <p class="truth">빨간색은 <b>벨트가 보고한 출력 신호</b>입니다. 실제로 진동하는지는 벨트를 만져 따로 확인하세요.</p>
+
+      <div class="stage">
+        <div class="belt">
+          <canvas id="beltCanvas" aria-label="벨트를 몸 뒤쪽 위에서 본 3D 모습. 화면 위쪽이 몸의 앞이고, 벨트가 보고한 켜진 모터는 빨갛게 표시됩니다"></canvas>
+          <div id="labelLayer" class="labels" aria-hidden="true"></div>
+          <p id="modelError" class="model-error hidden" role="alert"></p>
+          <div class="belt-tools">
+            <span class="hint">끌어서 돌려 보기</span>
+            <span id="sideNote" class="side-note" hidden>양옆 약하게 진동 중</span>
+            <button type="button" id="btnResetView" class="btn small" disabled>원위치</button>
+          </div>
+        </div>
+
+        <section class="route" aria-labelledby="routeTitle">
+          <h2 id="routeTitle">지나온 경로 <small>북쪽이 위 · 1칸 1 m</small></h2>
+          <div class="route-view">
+            <canvas id="pathCanvas" role="img" aria-label="기록한 걸음을 이은 경로"></canvas>
+            <p id="pathEmpty" class="empty">기록을 시작하면 걸음이 선으로 그려져요.</p>
+          </div>
+          <dl class="facts">
+            <div><dt>걸음</dt><dd id="stepCount">0</dd></div>
+            <div><dt>남은 길</dt><dd id="remainView">-</dd><dd class="note">꺾을 때 갱신</dd></div>
+            <div><dt>다음 경유점</dt><dd id="wpView">-</dd></div>
+          </dl>
+        </section>
+      </div>
+
+      <p class="truth">빨강은 <b>벨트가 보고한 출력 신호</b>예요. 실제 진동은 벨트에서 따로 확인하세요.<span id="gradTruth" hidden> 약한 모터는 보고된 출력이 낮다는 뜻이에요.</span></p>
+
+      <div class="act">
+        <div class="phase">
+          <ol id="phaseSteps" class="steps" aria-label="진행 단계">
+            <li data-p="IDLE">대기</li>
+            <li data-p="RECORDING">기록</li>
+            <li data-p="RETURNING">복귀</li>
+            <li data-p="ARRIVED">도착</li>
+            <li data-p="NO_ROUTE">경로 없음</li>
+          </ol>
+          <p id="phaseNote" class="phase-note"></p>
+        </div>
+        <div class="cmds" role="group" aria-label="시연 조작">
+          <button type="button" class="btn" data-cmd="START">시작</button>
+          <button type="button" class="btn" data-cmd="RETURN">복귀</button>
+          <button type="button" class="btn" data-cmd="BLOCK">차단</button>
+          <button type="button" class="btn" data-cmd="CANCEL">취소</button>
+        </div>
+        <p id="dockHint" class="dock-hint"></p>
+      </div>
     </section>
 
-    <aside class="side">
-      <section class="now" aria-labelledby="nowTitle">
-        <p id="nowTitle" class="now-title">대기 중</p>
-        <p id="nowSub" class="now-sub">진동 없음</p>
-        <ol id="phaseSteps" class="steps" aria-label="진행 단계">
-          <li data-p="IDLE">대기</li>
-          <li data-p="RECORDING">기록</li>
-          <li data-p="RETURNING">복귀</li>
-          <li data-p="ARRIVED">도착</li>
-          <li data-p="NO_ROUTE">경로 없음</li>
-        </ol>
-        <p id="phaseNote" class="phase-note"></p>
-      </section>
+    <section class="more" id="log" aria-labelledby="logTitle">
+      <h2 id="logTitle">최근 5초</h2>
+      <p class="lead">벨트가 보고한 모터 출력을 시간순으로 보여 줘요. 복귀 중에는 가야 할 쪽 모터가 1.2초마다 0.25초 켜져요.</p>
+      <div class="timeline">
+        <canvas id="timeline" role="img" aria-label="모터별 최근 5초 출력 기록"></canvas>
+        <p id="timelineEmpty" class="empty">벨트 보고가 들어오면 모터별 출력이 그려져요.</p>
+      </div>
+      <dl class="link">
+        <div><dt>연결</dt><dd id="connChip">연결 안 됨</dd></div>
+        <div><dt>마지막 보고</dt><dd id="freshChip">없음</dd></div>
+        <div><dt>명령 → 보고</dt><dd id="rttChip">측정 전</dd></div>
+      </dl>
+    </section>
 
-      <section class="link" aria-label="연결과 지연">
-        <dl>
-          <div><dt>연결</dt><dd id="connChip">연결 안 됨</dd></div>
-          <div><dt>마지막 보고</dt><dd id="freshChip">보고 없음</dd></div>
-          <div><dt>명령 → 보고</dt><dd id="rttChip">측정 전</dd></div>
-        </dl>
-      </section>
+    <section class="more" id="motors" aria-labelledby="motorTitle">
+      <h2 id="motorTitle">모터 8개</h2>
+      <p class="lead">3D가 안 보여도 이 목록은 같은 보고로 움직여요.</p>
+      <ol id="motorList" class="motor-list"></ol>
+    </section>
 
-      <section class="viz">
-        <h2>최근 5초</h2>
-        <div class="canvas-wrap">
-          <canvas id="timeline"></canvas>
-          <p id="timelineEmpty" class="empty">벨트 보고가 들어오면 모터별 진동이 여기에 그려집니다.</p>
-        </div>
-      </section>
+    <section class="more" id="how" aria-labelledby="howTitle">
+      <h2 id="howTitle">작동 원리</h2>
+      <div class="how">
+        <div><h3>들어갈 때 기록합니다</h3><p>걸음과 방향으로 위치를 계산하고, 꺾은 곳을 순서대로 저장합니다.</p></div>
+        <div><h3>나올 때 거꾸로 따라갑니다</h3><p>새 길을 찾지 않습니다. 저장한 순서를 뒤집어 들어온 길을 그대로 되짚습니다.</p></div>
+        <div><h3>가야 할 쪽이 울립니다</h3><p>모터 8개가 허리를 둘러쌉니다. 앞이 안 보여도 울린 쪽으로 몸을 돌려 걸으면 됩니다.</p></div>
+      </div>
+    </section>
 
-      <section class="viz">
-        <h2>지나온 경로 <span class="sub">위쪽이 북쪽</span></h2>
-        <div class="canvas-wrap">
-          <canvas id="pathCanvas"></canvas>
-          <p id="pathEmpty" class="empty">경로 기록을 시작하면 걸음이 선으로 그려집니다.</p>
-        </div>
-        <p id="guideMeta" class="guide-meta"></p>
-      </section>
-    </aside>
+    <details class="dev more">
+      <summary>개발 · 점검 도구</summary>
+      <div class="dev-body">
+        <section>
+          <h3>모터 하나씩 시험 · 시뮬레이터</h3>
+          <div class="row" id="dirRow"></div>
+          <div class="row">
+            <button type="button" class="btn small" data-cmd="GRAD ON">세기 차등 켜기</button>
+            <button type="button" class="btn small" data-cmd="GRAD OFF">세기 차등 끄기(ON/OFF)</button>
+          </div>
+          <div class="row">
+            <label>SIM STEP 방위(도) <input id="simHead" type="number" value="0" step="1" inputmode="numeric"></label>
+            <label>걸음 수 <input id="simN" type="number" value="1" min="1" max="40" inputmode="numeric"></label>
+            <button type="button" id="btnSimStep" class="btn small">SIM STEP</button>
+            <button type="button" id="btnSimHead" class="btn small">SIM HEAD</button>
+          </div>
+        </section>
+        <section>
+          <h3>녹화 · 재생</h3>
+          <div class="row">
+            <button type="button" id="btnSave" class="btn small">녹화 저장(JSONL)</button>
+            <label class="file">재생 파일 <input id="replayFile" type="file" accept=".jsonl,.json,text/plain"></label>
+            <button type="button" id="btnReplay" class="btn small">재생 시작</button>
+            <button type="button" id="btnReplayStop" class="btn small">재생 중지</button>
+          </div>
+        </section>
+        <section>
+          <h3>지연 측정 · 개발 상세</h3>
+          <label>카메라로 잰 지연(ms) <input id="cameraDelay" type="number" min="0" step="1" placeholder="예: 84" inputmode="numeric"></label>
+          <p id="cameraDelayView" class="muted">카메라 측정값: 없음</p>
+          <p id="devFacts" class="muted pre"></p>
+        </section>
+        <section>
+          <h3>신호 범례</h3>
+          <ul class="legend">
+            <li><b>방향(DIRECTION k)</b> 모터 k 한 개, 250ms 켜짐 · 950ms 꺼짐 반복</li>
+            <li><b>세기 차등(GRAD ON일 때만)</b> 방향 신호에서 목표 모터는 강하게, 양옆(±45°) 모터 두 개는 약하게 함께 켜집니다. 약한 모터는 화면에서 어두운 적갈색(밝은 빨강과 빛무리 없음), 글자 "약함"과 막대 절반 두께로 보입니다. 확인·차단·도착·경로 없음은 그대로입니다</li>
+            <li><b>확인(CONFIRM)</b> 정면 모터 80ms</li>
+            <li><b>차단(BLOCKED)</b> 양옆(2번·6번) 150ms 켜짐·150ms 꺼짐, 두 번</li>
+            <li><b>도착(ARRIVED)</b> 0번부터 7번까지 90ms씩 순서대로, 두 바퀴</li>
+            <li><b>경로 없음(NO_ROUTE)</b> 전체 800ms 켜짐 · 2200ms 꺼짐 반복</li>
+            <li><b>현재 출력하지 않음</b> MODE_AUTO, STOP은 정의만 있다</li>
+          </ul>
+          <p class="muted">빨간 점등은 벨트가 보낸 HAP(모터 출력 보고)만 근거로 합니다. 노랑·주황 표시는 명령을 보냈지만 보고가 아직 없는 경우입니다. 꺼진 직후 150ms 잔광은 표시용입니다. HAP와 모터 핀 LED는 GPIO 출력의 증거이지 진동의 증거가 아닙니다. 세기는 벨트가 보고한 출력 듀티(HAPD)이며, 실제 진동 세기는 별도로 확인해야 합니다. 약한 모터가 꺼진 상태에서 켜질 때 벨트가 30 ms 동안 주는 시동 출력은 보고에 없으므로 화면에도 없습니다. 차등 중 HAPD가 끊기면 세기를 알 수 없어 켜짐을 표시하지 않습니다. 구 펌웨어처럼 HAPD가 없으면 켜진 모터는 모두 강함으로 봅니다.</p>
+        </section>
+        <section>
+          <h3>수신 로그</h3>
+          <pre id="logView"></pre>
+        </section>
+      </div>
+    </details>
   </main>
 
-  <nav class="dock" aria-label="시연 조작">
-    <div class="dock-main">
-      <button type="button" class="btn big" data-cmd="START">시작</button>
-      <button type="button" class="btn big" data-cmd="RETURN">복귀</button>
-      <button type="button" class="btn big" data-cmd="BLOCK">차단</button>
-      <button type="button" class="btn big" data-cmd="CANCEL">취소</button>
-    </div>
-    <p id="dockHint" class="dock-hint"></p>
-  </nav>
-
-  <details class="dev cal" id="calPanel">
-    <summary>보정 · 걸음 오차 분석</summary>
-    <div class="dev-body">
-      <section>
-        <h3>1. 테스트 걷기</h3>
-        <div class="row">
-          <label>테스트 이름 <input id="calTestId" type="text" value="t1" maxlength="16" pattern="[A-Za-z0-9_-]+" autocomplete="off"></label>
-          <button type="button" id="btnTestBegin" class="btn small">테스트 시작</button>
-          <button type="button" id="btnTestEnd" class="btn small">테스트 종료</button>
-        </div>
-        <p id="calTestState" class="muted">테스트 전. 시작을 누르면 펌웨어 경로 기록이 새로 시작됩니다.</p>
-        <h3>2. 실제 값 입력</h3>
-        <div class="row">
-          <label>실제 걸은 거리(m) <input id="calTrueDist" type="number" min="0" step="0.01" inputmode="decimal"></label>
-          <label>경로 <select id="calShape"><option value="straight">직선</option><option value="other">직선 아님</option></select></label>
-        </div>
-        <div class="row">
-          <label>실제 종점 x(m, 동쪽) <input id="calTrueX" type="number" step="0.01" inputmode="decimal"></label>
-          <label>실제 종점 y(m, 북쪽) <input id="calTrueY" type="number" step="0.01" inputmode="decimal"></label>
-          <label>실제 진행 방향(°, 북 0 시계) <input id="calTrueHead" type="number" step="0.1" inputmode="decimal"></label>
-        </div>
-        <p class="muted">출발점이 원점입니다. 종점 x·y를 넣으면 진행 방향은 거기서 계산하고, 종점이 없으면 방향 칸을 씁니다.</p>
-      </section>
-      <section>
-        <h3>3. 분석 결과</h3>
-        <dl id="calResult" class="cal-result"></dl>
-        <ul id="calNotes" class="cal-notes"></ul>
-        <div class="row"><button type="button" id="btnCalSave" class="btn small" disabled>이력에 저장</button></div>
-      </section>
-      <section>
-        <h3>4. 권장 보정과 적용</h3>
-        <p id="calRec" class="cal-rec muted">계산된 권장값이 없습니다.</p>
-        <div class="row"><button type="button" id="btnCalApply" class="btn small primary" disabled>적용</button></div>
-        <p id="calCur" class="muted">현재 펌웨어 값: 모름</p>
-        <div class="row">
-          <button type="button" class="btn small" data-cmd="CAL">현재 값 읽기(CAL)</button>
-          <button type="button" class="btn small" data-cmd="CAL RESET">초기화(CAL RESET)</button>
-        </div>
-      </section>
-      <section>
-        <h3>테스트 이력 <span class="sub">체크한 테스트를 합산해 권장값을 만듭니다</span></h3>
-        <ul id="calHistory" class="cal-history"></ul>
-        <div class="row">
-          <button type="button" id="btnCalCopy" class="btn small">JSON 복사</button>
-          <button type="button" id="btnCalClear" class="btn small">이력 지우기</button>
-        </div>
-        <textarea id="calJson" class="cal-json hidden" readonly rows="6" aria-label="이력 JSON"></textarea>
-      </section>
-    </div>
-  </details>
-
-  <details class="dev">
-    <summary>개발 · 점검 도구</summary>
-    <div class="dev-body">
-      <section>
-        <h3>모터 하나씩 시험 · 시뮬레이터</h3>
-        <div class="row" id="dirRow"></div>
-        <div class="row">
-          <label>SIM STEP 방위(도) <input id="simHead" type="number" value="0" step="1" inputmode="numeric"></label>
-          <label>걸음 수 <input id="simN" type="number" value="1" min="1" max="40" inputmode="numeric"></label>
-          <button type="button" id="btnSimStep" class="btn small">SIM STEP</button>
-          <button type="button" id="btnSimHead" class="btn small">SIM HEAD</button>
-        </div>
-      </section>
-      <section>
-        <h3>녹화 · 재생</h3>
-        <div class="row">
-          <button type="button" id="btnSave" class="btn small">녹화 저장(JSONL)</button>
-          <label class="file">재생 파일 <input id="replayFile" type="file" accept=".jsonl,.json,text/plain"></label>
-          <button type="button" id="btnReplay" class="btn small">재생 시작</button>
-          <button type="button" id="btnReplayStop" class="btn small">재생 중지</button>
-        </div>
-      </section>
-      <section>
-        <h3>지연 측정 · 개발 상세</h3>
-        <label>카메라로 잰 지연(ms) <input id="cameraDelay" type="number" min="0" step="1" placeholder="예: 84" inputmode="numeric"></label>
-        <p id="cameraDelayView" class="muted">카메라 측정값: 없음</p>
-        <p id="devFacts" class="muted"></p>
-      </section>
-      <section>
-        <h3>신호 범례</h3>
-        <ul class="legend">
-          <li><b>방향(DIRECTION k)</b> 모터 k 한 개, 250ms 켜짐 · 950ms 꺼짐 반복</li>
-          <li><b>확인(CONFIRM)</b> 정면 모터 80ms</li>
-          <li><b>차단(BLOCKED)</b> 양옆(2번·6번) 150ms 켜짐·150ms 꺼짐, 두 번</li>
-          <li><b>도착(ARRIVED)</b> 0번부터 7번까지 90ms씩 순서대로, 두 바퀴</li>
-          <li><b>경로 없음(NO_ROUTE)</b> 전체 800ms 켜짐 · 2200ms 꺼짐 반복</li>
-          <li><b>현재 출력하지 않음</b> MODE_AUTO, STOP은 정의만 있다</li>
-        </ul>
-        <p class="muted">빨간 점등은 벨트가 보낸 HAP(모터 출력 보고)만 근거로 합니다. 노랑·주황 표시는 명령을 보냈지만 보고가 아직 없는 경우입니다. 켜진 직후 150ms 잔광은 표시용입니다. HAP와 모터 핀 LED는 GPIO 출력의 증거이지 진동의 증거가 아닙니다.</p>
-      </section>
-      <section>
-        <h3>수신 로그</h3>
-        <pre id="logView"></pre>
-      </section>
-    </div>
-  </details>
+  <footer class="foot">벨트가 보고한 출력 신호를 보여 주는 화면이에요. 실제 진동은 벨트에서 따로 확인하세요.</footer>
 
   <script type="module" src="./src/app.js"></script>
 </body>

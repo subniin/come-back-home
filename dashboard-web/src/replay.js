@@ -138,6 +138,11 @@ export function createSimulator(onLine) {
   let mask = 0;
   let lastSentMask = -1;
   let lastHapAt = 0;
+  // 세기 차등(펌웨어 GRAD): 기본 꺼짐. 켜면 방향 신호가 목표 강하게 + 양옆 약하게, HAPD도 낸다.
+  let gradient = false;
+  let weakDuty = 150;
+  let weakMask = 0;
+  let lastSentWeak = 0;
   let phase = 'IDLE';
   let heading = 0;
   let x = 0;
@@ -158,25 +163,37 @@ export function createSimulator(onLine) {
   let noRouteOnUntil = 0;
   let noRouteOffUntil = 0;
   let confirmUntil = 0;
-  let calStep = 0.7; // STEPLEN 기본값. 시뮬레이터 걸음은 이 보폭으로 전진한다
-  let calHead = 0; // HEADOFF
-  let testId = null;
-  let testSteps = 0;
-  let lastRep = 0;
 
   function emit(line) {
     onLine(line, performance.now());
   }
 
+  function hex2(v) {
+    return (v & 0xff).toString(16).toUpperCase().padStart(2, '0');
+  }
+
   function hap(nowPerf) {
-    emit(`HAP,${tMs},${mask.toString(16).toUpperCase().padStart(2, '0')}`);
+    emit(`HAP,${tMs},${hex2(mask)}`);
+    if (gradient) {
+      let d = '';
+      for (let i = 0; i < 8; i++) d += hex2(!(mask & (1 << i)) ? 0 : weakMask & (1 << i) ? weakDuty : 255);
+      emit(`HAPD,${tMs},${d}`);
+    }
     lastSentMask = mask;
+    lastSentWeak = weakMask;
     lastHapAt = nowPerf;
   }
 
-  function setMask(next, nowPerf) {
+  function setMask(next, nowPerf, weak = 0) {
     mask = next & 0xff;
-    if (mask !== lastSentMask) hap(nowPerf);
+    weakMask = weak & mask;
+    if (mask !== lastSentMask || (gradient && weakMask !== lastSentWeak)) hap(nowPerf);
+  }
+
+  /** 방향 k 진동의 마스크. 차등 모드면 양옆(k±1)이 약하게 함께 켜진다. */
+  function setDir(k, nowPerf) {
+    const side = gradient ? (1 << ((k + 7) % 8)) | (1 << ((k + 1) % 8)) : 0;
+    setMask((1 << k) | side, nowPerf, side);
   }
 
   function startConfirm(nowPerf) {
@@ -239,7 +256,7 @@ export function createSimulator(onLine) {
       } else if (dirOffUntil && tMs >= dirOffUntil) {
         dirOffUntil = 0;
         dirOnUntil = tMs + 250;
-        setMask(1 << dirMotor, nowPerf);
+        setDir(dirMotor, nowPerf);
       }
     } else if (pulseUntil && tMs >= pulseUntil) {
       pulseUntil = 0;
@@ -269,6 +286,8 @@ export function createSimulator(onLine) {
       running = true;
       tMs = 0;
       mask = 0;
+      weakMask = 0;
+      lastSentWeak = 0;
       lastSentMask = -1;
       lastHapAt = 0;
       phase = 'IDLE';
@@ -314,7 +333,7 @@ export function createSimulator(onLine) {
         dirMotor = dir;
         dirOnUntil = tMs + 250;
         dirOffUntil = 0;
-        setMask(1 << dir, nowPerf);
+        setDir(dir, nowPerf);
         emit(`GUIDE,dir=${dir},wp=0,remain=${(path.length * 0.7).toFixed(1)}m`);
         return;
       }
@@ -339,14 +358,36 @@ export function createSimulator(onLine) {
         setMask(0x44, nowPerf);
         return;
       }
+      const grad = /^GRAD(?:\s+(ON|OFF|WEAK\s+(\d+)))?$/i.exec(c);
+      if (grad) {
+        const arg = (grad[1] || '').toUpperCase();
+        if (arg === 'ON' || arg === 'OFF') gradient = arg === 'ON';
+        else if (arg.startsWith('WEAK')) {
+          if (Number(grad[2]) > 255) {
+            emit('ERR,GRAD ON|OFF|WEAK 0-255');
+            return;
+          }
+          weakDuty = Number(grad[2]);
+        }
+        lastSentMask = -1; // 모드가 바뀌었으니 HAP(/HAPD)를 다시 보고한다
+        if (dirMotor >= 0 && mask) setDir(dirMotor, nowPerf); // 진행 중인 방향 진동은 세기만 바뀐다
+        else hap(nowPerf);
+        emit(`GRAD,${gradient ? 'ON' : 'OFF'},weak=${weakDuty}`);
+        return;
+      }
+      if (/^GRAD\b/i.test(c)) {
+        emit('ERR,GRAD ON|OFF|WEAK 0-255'); // 펌웨어와 같이 잘못된 인자는 모두 같은 오류
+        return;
+      }
       const dir = /^DIR\s+([0-7])$/i.exec(c);
       if (dir) {
         dirMotor = Number(dir[1]);
         dirOnUntil = tMs + 250;
         dirOffUntil = 0;
         const prev = mask;
-        setMask(1 << dirMotor, nowPerf);
-        if (mask === prev) hap(nowPerf);
+        const prevWeak = weakMask;
+        setDir(dirMotor, nowPerf);
+        if (mask === prev && weakMask === prevWeak) hap(nowPerf);
         emit(`MOTOR,DIR,${dirMotor}`);
         return;
       }
@@ -360,14 +401,11 @@ export function createSimulator(onLine) {
       if (step) {
         heading = Number(step[1]);
         const n = step[2] ? Number(step[2]) : 1;
-        const rep = calHead ? (((heading + calHead) % 360) + 360) % 360 : heading;
-        lastRep = rep;
         for (let i = 0; i < n; i++) {
-          x += calStep * Math.sin((rep * Math.PI) / 180);
-          y += calStep * Math.cos((rep * Math.PI) / 180);
+          x += 0.7 * Math.sin((heading * Math.PI) / 180);
+          y += 0.7 * Math.cos((heading * Math.PI) / 180);
           path.push({ x, y });
-          if (testId) testSteps++;
-          emit(`STEP,${tMs},${x.toFixed(2)},${y.toFixed(2)},${rep.toFixed(1)}`);
+          emit(`STEP,${tMs},${x.toFixed(2)},${y.toFixed(2)},${heading.toFixed(1)}`);
         }
         if (phase === 'RETURNING') {
           retraceIdx = Math.min(retraceIdx + n, Math.max(0, retrace.length - 1));
@@ -384,7 +422,7 @@ export function createSimulator(onLine) {
             if (d !== dirMotor) {
               dirMotor = d;
               dirOnUntil = tMs + 250;
-              setMask(1 << d, nowPerf);
+              setDir(d, nowPerf);
               emit(`GUIDE,dir=${d},wp=0,remain=${dist.toFixed(1)}m`);
             }
           }
@@ -394,53 +432,6 @@ export function createSimulator(onLine) {
       const head = /^SIM\s+HEAD\s+(-?\d+(?:\.\d+)?)$/i.exec(c);
       if (head) {
         heading = Number(head[1]);
-        return;
-      }
-      // 보정·테스트 명령. 펌웨어와 같은 응답 줄을 만든다
-      const tb = /^TEST\s+BEGIN\s+(\S+)$/i.exec(c);
-      if (tb) {
-        this.command('START');
-        testId = tb[1];
-        testSteps = 0;
-        emit(`TESTLOG,BEGIN,${testId},${tMs}`);
-        return;
-      }
-      if (/^TEST\s+END$/i.test(c)) {
-        if (!testId) {
-          emit('ERR,TEST BEGIN 먼저');
-          return;
-        }
-        emit(`TESTSUM,${testId},steps=${testSteps},x=${x.toFixed(2)},y=${y.toFixed(2)},head=${lastRep.toFixed(1)},dist=${(testSteps * calStep).toFixed(2)},steplen=${calStep.toFixed(3)},headoff=${calHead.toFixed(1)},snap=0`);
-        emit(`TESTLOG,END,${testId},${tMs}`);
-        testId = null;
-        return;
-      }
-      const sl = /^STEPLEN\s+(\S+)$/i.exec(c);
-      if (sl) {
-        const v = Number(sl[1]);
-        if (!(v >= 0.3 && v <= 1.2)) emit('ERR,STEPLEN 0.3~1.2');
-        else {
-          calStep = v;
-          emit(`CAL,steplen=${calStep.toFixed(3)}`);
-        }
-        return;
-      }
-      const ho = /^HEADOFF\s+(\S+)$/i.exec(c);
-      if (ho) {
-        const v = Number(ho[1]);
-        if (!(v >= -180 && v <= 180)) emit('ERR,HEADOFF -180~180');
-        else {
-          calHead = v;
-          emit(`CAL,headoff=${calHead.toFixed(1)}`);
-        }
-        return;
-      }
-      if (/^CAL(\s+RESET)?$/i.test(c)) {
-        if (/RESET/i.test(c)) {
-          calStep = 0.7;
-          calHead = 0;
-        }
-        emit(`CAL,steplen=${calStep.toFixed(3)},headoff=${calHead.toFixed(1)}`);
         return;
       }
       emit(`ERR,unknown command: ${c}`);

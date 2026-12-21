@@ -1,16 +1,15 @@
 import { createBanner } from './banner.js';
 import { createBleLink } from './ble.js';
-import { createCalPanel } from './calPanel.js';
 import { createBelt3d, STAGE_NAMES } from './belt3d.js';
-import { describeNow, DIR_NAME, freshness, PHASE_LABEL } from './copy.js';
+import { freshness, PHASE_LABEL } from './copy.js';
+import { guideDir, headline } from './headline.js';
 import { createPlayer, createRecorder, createSimulator, readRecording, saveText } from './replay.js';
-import { createStore, MOTOR_NAMES, TIMELINE_MS } from './store.js';
+import { createStore, MOTOR_NAMES, STRONG_DUTY, TIMELINE_MS } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 const store = createStore();
 const recorder = createRecorder();
 const banner = createBanner();
-let cal; // 보정 패널. 아래에서 만든다
 
 let player = null;
 let sim = null;
@@ -21,7 +20,7 @@ let lastBleStatus = '';
 // ---- 3D (실패해도 나머지 화면은 계속 동작) ----
 function showModelError(msg) {
   const el = $('modelError');
-  el.textContent = `3D 벨트를 불러오지 못했습니다. 아래 모터 칸은 그대로 동작합니다. (${msg})`;
+  el.textContent = `3D 벨트를 불러오지 못했어요. 제목과 아래 모터 목록은 그대로 움직여요. (${msg})`;
   el.classList.remove('hidden');
 }
 let belt;
@@ -29,7 +28,7 @@ try {
   belt = createBelt3d($('beltCanvas'), $('labelLayer'), { onError: showModelError });
 } catch (err) {
   showModelError(err.message || String(err));
-  belt = { resize() {}, applySnapshot() {}, render() {}, resetView() {}, isDefaultView: () => true, state: { status: 'error' }, ready: Promise.resolve(false) };
+  belt = { resize() {}, applySnapshot() {}, render() {}, resetView() {}, isDefaultView: () => true, state: { status: 'error' }, ready: Promise.resolve(false), motorRect: () => null, occlusionScan: () => [] };
 }
 
 // ---- BLE ----
@@ -38,7 +37,6 @@ const ble = createBleLink({
     if (store.state.mode !== 'live') return;
     recorder.add(line, recvAt);
     store.onLine(line, recvAt);
-    cal.ingest(line);
   },
   onStatus(text) {
     lastBleStatus = text;
@@ -60,14 +58,13 @@ const ble = createBleLink({
     if (text === '재연결 중' || text === '연결 중') store.onConnecting();
   },
   onWriteError(err) {
-    warn(`명령을 보내지 못했습니다: ${err.message || err}`);
+    warn(`명령을 보내지 못했어요: ${err.message || err}`);
   },
 });
 
 function setMode(mode) {
   store.setMode(mode);
   store.resetSession();
-  cal.reset();
   recorder.reset();
   if (mode === 'live' || mode === 'sim') recorder.setSource(mode);
 }
@@ -79,7 +76,6 @@ function feedFrom(source) {
     const now = performance.now();
     if (source === 'sim') recorder.add(line, now);
     store.onLine(line, now);
-    cal.ingest(line);
   };
 }
 
@@ -99,7 +95,7 @@ async function sendCommand(cmd) {
   if (store.state.mode !== 'live') return;
   try {
     const ok = await ble.send(cmd);
-    if (!ok) warn('ESP32에 연결되지 않았습니다');
+    if (!ok) warn('벨트(ESP32)에 연결되어 있지 않아요');
   } catch (err) {
     warn(err.message || String(err));
   }
@@ -108,9 +104,6 @@ async function sendCommand(cmd) {
 function warn(text) {
   banner.flash(text, performance.now());
 }
-
-cal = createCalPanel({ $, send: sendCommand, warn });
-cal.init();
 
 // ---- 캔버스 ----
 function prepCanvas(canvas) {
@@ -128,121 +121,142 @@ function prepCanvas(canvas) {
 }
 
 const FONT = '"Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 
+/** 최근 5초: 왼쪽에 방향 이름, 아래에 시간 눈금. 빨강은 벨트 보고(HAP)로 켜진 구간만 */
 function drawTimeline(snap) {
   const { ctx, w, h } = prepCanvas($('timeline'));
   const empty = !snap.hapHistory.length;
   $('timelineEmpty').classList.toggle('hidden', !empty);
-  if (empty) return;
   const now = performance.now();
-  const left = 22;
-  const right = 8;
-  const rowH = (h - 10) / 8;
-  const barH = Math.max(3, rowH - 4);
-  ctx.font = `${Math.max(10, Math.min(13, rowH * 0.78))}px ${FONT}`;
+  const fs = Math.max(12, Math.min(rem() * 0.875, h / 11));
+  const narrow = w < 520;
+  const names = narrow ? STAGE_NAMES.map((n, i) => `${i} ${n.replace('오른쪽 ', '오른').replace('왼쪽 ', '왼')}`) : STAGE_NAMES.map((n, i) => `${i}  ${n}`);
+  ctx.font = `500 ${fs}px ${FONT}`;
+  const x0 = Math.ceil(Math.max(...names.map((n) => ctx.measureText(n).width)) + fs * 1.2);
+  const axis = fs * 2;
+  const span = w - x0 - 4;
+  const rowH = (h - axis) / 8;
+  const line = css('--line');
+  const mut = css('--mut');
   ctx.textBaseline = 'middle';
-  for (let i = 0; i < 8; i++) {
-    const y = 5 + i * rowH;
-    ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.025)' : 'rgba(255,255,255,0.05)';
-    ctx.fillRect(left, y, w - left - right, rowH);
-    ctx.fillStyle = '#9aa7b5';
-    ctx.fillText(String(i), 6, y + rowH / 2);
+  for (let i = 0; i <= 5; i++) {
+    const x = Math.round(x0 + (span * i) / 5) + 0.5;
+    ctx.fillStyle = line;
+    ctx.fillRect(x, 0, 1, h - axis);
+    ctx.fillStyle = mut;
+    ctx.textAlign = i === 5 ? 'right' : i ? 'center' : 'left';
+    ctx.fillText(i === 5 ? '지금' : `${5 - i}초 전`, i === 5 ? w - 2 : x, h - fs * 0.8);
   }
-  const span = w - left - right;
+  const lit = new Set(snap.motors.filter((m) => m.on).map((m) => m.id));
+  for (let i = 0; i < 8; i++) {
+    const y = i * rowH;
+    ctx.textAlign = 'left';
+    ctx.font = `${lit.has(i) ? 700 : 500} ${fs}px ${FONT}`;
+    ctx.fillStyle = lit.has(i) ? css('--ink') : mut;
+    ctx.fillText(names[i], 0, y + rowH / 2);
+    ctx.fillStyle = line;
+    ctx.fillRect(x0, Math.round(y + rowH / 2), span, 1);
+  }
+  if (empty) return;
   const hist = snap.hapHistory;
+  const barH = Math.max(4, Math.min(rowH * 0.56, 16));
   for (let i = 0; i < hist.length; i++) {
     const a = hist[i];
     const b = hist[i + 1] || { recvAt: now, mask: a.mask };
-    const x1 = left + ((a.recvAt - (now - TIMELINE_MS)) / TIMELINE_MS) * span;
-    const x2 = left + ((b.recvAt - (now - TIMELINE_MS)) / TIMELINE_MS) * span;
+    const xa = x0 + ((a.recvAt - (now - TIMELINE_MS)) / TIMELINE_MS) * span;
+    const xb = x0 + ((b.recvAt - (now - TIMELINE_MS)) / TIMELINE_MS) * span;
+    const xs = Math.max(x0, xa);
+    if (xb <= x0) continue;
     for (let m = 0; m < 8; m++) {
-      if (a.mask & (1 << m)) {
-        const y = 5 + m * rowH + (rowH - barH) / 2;
-        const xs = Math.max(left, x1);
-        ctx.fillStyle = snap.stale ? '#6b7683' : '#ff3b30';
-        ctx.fillRect(xs, y, Math.max(2, x2 - xs), barH);
-      }
+      if (!(a.mask & (1 << m))) continue;
+      // 지금도 켜져 있는 막대만 빨강, 끝난 막대는 글자색(색만으로 구분하지 않도록 굵기도 다르다)
+      const current = !hist[i + 1] && !snap.stale;
+      ctx.fillStyle = snap.stale ? css('--dim') : current ? css('--red') : css('--ink');
+      // 약한 출력은 막대를 절반 두께로 그린다(색이 아니라 두께로도 구분). 보고가 없으면 강함으로 본다.
+      const d = a.duties && a.duties[m] > 0 ? a.duties[m] : 255;
+      const bh = (current ? barH : barH * 0.7) * (d >= STRONG_DUTY ? 1 : 0.5);
+      ctx.beginPath();
+      ctx.roundRect(xs, m * rowH + (rowH - bh) / 2, Math.max(3, xb - xs), bh, 2);
+      ctx.fill();
     }
   }
-  ctx.fillStyle = '#78848f';
-  ctx.textBaseline = 'alphabetic';
-  ctx.textAlign = 'right';
-  ctx.fillText('지금', w - right, h - 0.5);
-  ctx.textAlign = 'left';
 }
 
+/** 지나온 경로: 기록한 걸음(위쪽이 북쪽). 1m 격자, 출발점과 지금 위치 */
 function drawPath(snap) {
   const { ctx, w, h } = prepCanvas($('pathCanvas'));
   const pts = snap.steps;
-  const hasGuide = snap.guide && snap.guide.dir >= 0 && snap.guide.dir <= 7;
   $('pathEmpty').classList.toggle('hidden', pts.length > 0);
-  if (pts.length) {
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const p of pts) {
-      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
-      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+  if (!pts.length) return;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of pts) {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+  }
+  const fs = Math.max(12, Math.min(rem() * 0.875, 18));
+  const pad = fs * 2.4;
+  const scale = Math.min((w - 2 * pad) / Math.max(maxX - minX, 4), (h - 2 * pad) / Math.max(maxY - minY, 4));
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const X = (x) => w / 2 + (x - cx) * scale;
+  const Y = (y) => h / 2 - (y - cy) * scale;
+  ctx.fillStyle = css('--line');
+  for (let gx = Math.ceil(cx - w / 2 / scale); gx <= cx + w / 2 / scale; gx++) ctx.fillRect(Math.round(X(gx)), 0, 1, h);
+  for (let gy = Math.ceil(cy - h / 2 / scale); gy <= cy + h / 2 / scale; gy++) ctx.fillRect(0, Math.round(Y(gy)), w, 1);
+  ctx.strokeStyle = css('--ink');
+  ctx.lineWidth = Math.max(2.5, fs * 0.2);
+  ctx.lineJoin = ctx.lineCap = 'round';
+  ctx.beginPath();
+  pts.forEach((p, i) => (i ? ctx.lineTo(X(p.x), Y(p.y)) : ctx.moveTo(X(p.x), Y(p.y))));
+  ctx.stroke();
+  const s = pts[0];
+  const e = pts[pts.length - 1];
+  const r = fs * 0.42;
+  ctx.fillStyle = css('--surface');
+  ctx.strokeStyle = css('--ink');
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(X(s.x), Y(s.y), r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  // 지금 위치: 방위 화살표(강조색)
+  ctx.save();
+  ctx.translate(X(e.x), Y(e.y));
+  ctx.rotate(((e.heading || 0) * Math.PI) / 180);
+  ctx.fillStyle = css('--accent');
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 2.1); ctx.lineTo(r * 1.4, r * 1.4); ctx.lineTo(0, r * 0.6); ctx.lineTo(-r * 1.4, r * 1.4);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+  ctx.font = `600 ${fs}px ${FONT}`;
+  ctx.textBaseline = 'middle';
+  // 글자 자리: 위·아래·오른쪽·왼쪽 순으로 시도해 이미 쓴 자리와 겹치지 않는 곳을 고른다(짧은 경로에서 출발·지금이 겹치지 않게)
+  const used = [];
+  const tag = (text, x, y, prefer) => {
+    const tw = ctx.measureText(text).width;
+    const spots = [[0, prefer], [0, -prefer], [tw / 2 + fs * 1.2, 0], [-tw / 2 - fs * 1.2, 0]];
+    let pick = null;
+    for (const [dx, dy] of spots) {
+      const tx = Math.max(4, Math.min(w - tw - 4, x + dx - tw / 2));
+      const ty = Math.max(fs, Math.min(h - fs, y + dy));
+      const r = { x0: tx - 3, x1: tx + tw + 3, y0: ty - fs * 0.7, y1: ty + fs * 0.7 };
+      pick = pick || r;
+      if (!used.some((u) => r.x0 < u.x1 && u.x0 < r.x1 && r.y0 < u.y1 && u.y0 < r.y1)) { pick = r; break; }
     }
-    const spanX = Math.max(maxX - minX, 5);
-    const spanY = Math.max(maxY - minY, 5);
-    const pad = 28;
-    const scale = Math.min((w - 2 * pad) / spanX, (h - 2 * pad) / spanY);
-    const cx = (minX + maxX) / 2;
-    const cy = (minY + maxY) / 2;
-    const X = (p) => w / 2 + (p.x - cx) * scale;
-    const Y = (p) => h / 2 - (p.y - cy) * scale;
-    ctx.strokeStyle = '#d6dde5';
-    ctx.lineWidth = 2;
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    pts.forEach((p, i) => (i ? ctx.lineTo(X(p), Y(p)) : ctx.moveTo(X(p), Y(p))));
-    ctx.stroke();
-    ctx.strokeStyle = '#7cc4ff';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(X(pts[0]), Y(pts[0]), 6, 0, Math.PI * 2);
-    ctx.stroke();
-    const last = pts[pts.length - 1];
-    ctx.fillStyle = '#7cc4ff';
-    ctx.beginPath();
-    ctx.arc(X(last), Y(last), 5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.font = `12px ${FONT}`;
-    ctx.fillStyle = '#9aa7b5';
-    ctx.fillText('출발', X(pts[0]) + 10, Y(pts[0]) - 8);
-  }
-  if (hasGuide) {
-    const r = 20;
-    const cx = w - 34;
-    const cy = 34;
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.fillStyle = 'rgba(255,255,255,0.06)';
-    ctx.beginPath();
-    ctx.arc(0, 0, r + 8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.rotate((snap.guide.dir * 45 * Math.PI) / 180);
-    ctx.fillStyle = '#7cc4ff';
-    ctx.beginPath();
-    ctx.moveTo(0, -r);
-    ctx.lineTo(r * 0.55, r * 0.6);
-    ctx.lineTo(0, r * 0.25);
-    ctx.lineTo(-r * 0.55, r * 0.6);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-    ctx.font = `12px ${FONT}`;
-    ctx.fillStyle = '#9aa7b5';
-    ctx.textAlign = 'right';
-    ctx.fillText('몸 기준', cx + r + 8, cy + r + 22);
-    ctx.textAlign = 'left';
-  }
+    used.push(pick);
+    ctx.lineWidth = 5; ctx.strokeStyle = css('--surface'); ctx.strokeText(text, pick.x0 + 3, (pick.y0 + pick.y1) / 2);
+    ctx.fillStyle = css('--mut'); ctx.fillText(text, pick.x0 + 3, (pick.y0 + pick.y1) / 2);
+  };
+  // 지금 위치 화살표 자리는 비워 둔다
+  used.push({ x0: X(e.x) - r * 2.2, x1: X(e.x) + r * 2.2, y0: Y(e.y) - r * 2.2, y1: Y(e.y) + r * 2.2 });
+  tag('출발', X(s.x), Y(s.y), Y(s.y) > h / 2 ? fs * 1.4 : -fs * 1.4);
+  if (pts.length > 1) tag('지금', X(e.x), Y(e.y), Y(e.y) > h / 2 ? -fs * 1.9 : fs * 1.9);
 }
 
 // ---- 모터 목록 (3D가 없어도 상태를 글자로 보여 준다) ----
 const motorItems = [];
 for (let i = 0; i < 8; i++) {
   const li = document.createElement('li');
-  li.innerHTML = `<b>${i}<small> ${STAGE_NAMES[i]}</small></b><span></span>`;
+  li.innerHTML = `<b>${i}</b><small>${STAGE_NAMES[i]}</small><span></span>`;
   $('motorList').appendChild(li);
   motorItems.push({ li, state: li.querySelector('span'), cls: '', text: '' });
 }
@@ -251,10 +265,11 @@ function renderMotors(snap) {
   snap.motors.forEach((m, i) => {
     const it = motorItems[i];
     const gray = m.stale || snap.noHap || snap.disconnected;
-    let text = gray ? '보고 없음' : m.on ? '켜짐' : m.afterglow ? '잔광' : '꺼짐';
+    const weak = !gray && m.on && m.grade === 'weak';
+    let text = gray ? '보고 없음' : weak ? `약하게 ${Math.round(m.level * 100)}%` : m.on ? '켜짐' : m.afterglow ? '잔광' : '꺼짐';
     if (!gray && m.mismatch) text = '불일치';
     else if (!gray && m.pending) text = m.pendingState === 'timeout' ? '무응답' : '명령 대기';
-    const cls = gray ? 'stale' : m.on ? 'on' : m.pending ? (m.pendingState === 'timeout' ? 'timeout' : 'pending') : '';
+    const cls = gray ? 'stale' : m.on ? (weak ? 'on weak' : 'on') : m.pending ? (m.pendingState === 'timeout' ? 'timeout' : 'pending') : '';
     if (it.cls !== cls) {
       it.li.className = cls;
       it.cls = cls;
@@ -273,12 +288,13 @@ function setText(id, text) {
 
 function statusWarning(snap) {
   if (snap.mode === 'live' && snap.disconnected && snap.hadConnected) {
-    return '화면 연결만 끊겼습니다. 벨트가 지금 어떤지는 이 화면으로 알 수 없어요.';
+    return '화면 연결만 끊겼어요. 벨트 상태는 이 화면으로 알 수 없어요.';
   }
-  if (snap.noHap) return '벨트 펌웨어가 모터 보고(HAP)를 지원하지 않아 켜짐을 표시하지 않습니다.';
-  if (snap.stale && snap.mode === 'live' && snap.connected) return `벨트 보고가 오래됐습니다. 지금 표시는 믿을 수 없어요. (마지막 보고 ${freshness(snap)})`;
-  if (snap.mismatch) return '복귀 안내 방향의 모터가 보고에서 확인되지 않습니다.';
-  if (snap.mode === 'live' && snap.pendingState === 'timeout') return '명령을 보냈지만 벨트 보고가 없습니다.';
+  if (snap.hapdMissing) return '벨트가 세기 보고(HAPD)를 보내지 않아요. 켜짐 표시를 믿을 수 없어요.';
+  if (snap.noHap) return '이 펌웨어는 모터 보고(HAP)가 없어 켜짐을 표시하지 않아요.';
+  if (snap.stale && snap.mode === 'live' && snap.connected) return `벨트 보고가 끊겼어요. 지금 표시는 믿을 수 없어요. (마지막 보고 ${freshness(snap)})`;
+  if (snap.mismatch) return '안내 방향의 모터가 보고에 보이지 않아요.';
+  if (snap.mode === 'live' && snap.pendingState === 'timeout') return '명령을 보냈지만 벨트 보고가 없어요.';
   return '';
 }
 
@@ -298,9 +314,10 @@ function render() {
   setText('freshChip', freshness(snap));
   setText('rttChip', !snap.showRtt ? '해당 없음' : snap.rttCount ? `${snap.rttMedian.toFixed(0)} ms (최대 ${snap.rttMax.toFixed(0)})` : '측정 전');
 
-  const now_ = describeNow(snap);
+  const now_ = headline(snap);
   setText('nowTitle', now_.title);
   setText('nowSub', now_.sub);
+  const dir = guideDir(snap);
   const idx = { IDLE: 0, RECORDING: 1, RETURNING: 2, ARRIVED: 3, NO_ROUTE: 4 }[snap.phase];
   $('phaseSteps').querySelectorAll('li').forEach((li, i) => {
     if (i === idx && !snap.phaseStale) li.setAttribute('aria-current', 'step');
@@ -309,18 +326,23 @@ function render() {
   setText('phaseNote', snap.phaseStale ? `이전 단계(${PHASE_LABEL[snap.phase] || snap.phase}). 새 보고를 기다리는 중` : snap.phase === 'NO_ROUTE' ? '갈 수 있는 길이 없어요 · 구조 요청 필요' : '');
 
   const g = snap.guide;
-  setText('guideMeta', g && g.dir >= 0 && g.dir <= 7
-    ? [`가야 할 쪽 ${DIR_NAME[g.dir]}`, g.wp != null ? `경유점 ${g.wp}` : null, g.remain != null ? `남은 ${g.remain.toFixed(1)} m` : null].filter(Boolean).join(' · ')
-    : '');
+  const gOk = g && g.dir >= 0 && g.dir <= 7 && snap.phase === 'RETURNING';
+  setText('stepCount', String(snap.steps.length));
+  setText('remainView', gOk && g.remain != null ? `${g.remain.toFixed(1)} m` : '-');
+  setText('wpView', gOk && g.wp != null ? `${g.wp}번` : '-');
 
   const lit = snap.motors.filter((m) => m.on);
   setText('devFacts', [
     `단계 코드: ${snap.phaseRaw || snap.phase}`,
-    `HAP 마스크: ${snap.lastHap ? `0x${snap.lastHap.hex}` : '없음'}${lit.length ? ` (켜짐 ${lit.map((m) => `${m.id} ${MOTOR_NAMES[m.id]}`).join(', ')})` : ''}`,
+    `HAP 마스크: ${snap.lastHap ? `0x${snap.lastHap.hex}` : '없음'}${lit.length ? ` (켜짐 ${lit.map((m) => `${m.id} ${MOTOR_NAMES[m.id]}${m.grade === 'weak' ? ' 약함' : ''}`).join(', ')})` : ''}`,
+    `HAPD 듀티: ${snap.lastDuty ? snap.lastDuty.duties.join(' ') : '없음(ON/OFF 모드이거나 구 펌웨어)'}`,
     `RTT: ${snap.showRtt && snap.rttCount ? `중앙 ${snap.rttMedian.toFixed(0)} ms · 최대 ${snap.rttMax.toFixed(0)} ms · 편도 추정 ${(snap.rttMedian / 2).toFixed(0)} ms` : '없음'}`,
     `BLE: ${lastBleStatus || '-'}`,
   ].join('\n'));
 
+  $('gradTruth').hidden = !snap.gradient;
+  // 좁은 화면에서는 벨트 위 양옆 꼬리표를 생략하므로 벨트 아래 한 줄로 말한다
+  $('sideNote').hidden = !(snap.weakCount > 0 && $('beltCanvas').clientWidth < 560);
   const warning = banner.pick(statusWarning(snap), now);
   setText('warnBanner', warning);
   $('warnBanner').classList.toggle('hidden', !warning);
@@ -328,7 +350,6 @@ function render() {
   // 조작 단추: 사용할 수 없을 땐 이유를 보여 준다
   const can = commandsAvailable();
   document.querySelectorAll('[data-cmd]').forEach((b) => { if (b.disabled === can) b.disabled = !can; });
-  cal.setAvailable(can);
   setText('dockHint', can ? '' : '벨트를 연결하거나 시뮬레이션을 시작하면 쓸 수 있어요');
   // 지금 상태에서 쓸 수 있는 단추만 보인다
   const live = mode === 'live';
@@ -342,7 +363,7 @@ function render() {
   document.querySelectorAll('[data-cmd]').forEach((b) => b.classList.toggle('primary', !snap.phaseStale && b.dataset.cmd === next));
   $('btnResetView').disabled = belt.isDefaultView();
 
-  belt.applySnapshot(snap, now);
+  belt.applySnapshot(snap, now, dir);
   belt.render(now);
   drawTimeline(snap);
   drawPath(snap);
@@ -411,7 +432,8 @@ $('btnSim').onclick = () => {
 $('btnPresent').onclick = () => {
   const on = document.documentElement.classList.toggle('present');
   $('btnPresent').setAttribute('aria-pressed', String(on));
-  $('btnPresent').textContent = on ? '작은 화면' : '큰 화면';
+  $('btnPresent').textContent = on ? '기본 화면' : '큰 화면';
+  if (on) window.scrollTo(0, 0);
 };
 $('btnResetView').onclick = () => belt.resetView();
 document.querySelectorAll('[data-cmd]').forEach((btn) => {
@@ -442,7 +464,7 @@ dirRow.appendChild(off);
 $('btnSave').onclick = () => {
   const text = saveText(recorder, replayRecords, replaySource);
   if (!text) {
-    warn('저장할 녹화가 없습니다. 연결하거나 시뮬레이션을 시작한 뒤 저장하세요');
+    warn('저장할 녹화가 없어요. 연결하거나 시뮬레이션을 켠 뒤 저장하세요');
     return;
   }
   const blob = new Blob([text], { type: 'application/jsonl' });
@@ -490,11 +512,15 @@ $('cameraDelay').onchange = (ev) => {
 
 // 큰 화면 전환, 회전, 글꼴 로드로 크기가 바뀌면 3D와 번호표를 다시 맞춘다
 new ResizeObserver(() => belt.resize()).observe($('beltCanvas'));
-new ResizeObserver((es) => {
-  const st = document.querySelector('.stage');
-  if (es[0].contentRect.width < 760) st.setAttribute('data-narrow', '');
-  else st.removeAttribute('data-narrow');
-}).observe(document.querySelector('.stage-view'));
+// 머리 막대의 실제 높이(경고가 뜨거나 줄이 접혀도)를 첫 화면 높이 계산에 쓴다. 휴대폰 세로에서는 .bar가 contents라 .top이 붙는다
+const setTopH = () => {
+  const bar = document.querySelector('.bar');
+  const el = getComputedStyle(bar).display === 'contents' ? document.querySelector('.top') : bar;
+  document.documentElement.style.setProperty('--top-h', `${el.offsetHeight}px`); // offsetHeight: CSS zoom과 무관한 레이아웃 높이
+};
+const topRo = new ResizeObserver(setTopH);
+topRo.observe(document.querySelector('.bar'));
+topRo.observe(document.querySelector('.top'));
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => belt.resize());
 window.__cbh = {
   store,

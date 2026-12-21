@@ -1,0 +1,168 @@
+{
+ "schemaVersion": 2,
+ "generatedAt": "2026-12-21T02:32:12+09:00",
+ "title": "Design System: Come Back Home",
+ "extensions": {
+  "colorMeta": {
+   "guide-blue": {
+    "role": "primary",
+    "displayName": "Guide Blue",
+    "canonical": "#7fb0ff"
+   },
+   "reported-red": {
+    "role": "semantic",
+    "displayName": "Reported Red",
+    "canonical": "#ff3b28"
+   },
+   "graphite-ground": {
+    "role": "neutral",
+    "displayName": "Graphite Ground",
+    "canonical": "#121417"
+   }
+  },
+  "typographyMeta": {
+   "headline": {
+    "displayName": "Headline",
+    "purpose": "지시문 하나"
+   },
+   "body": {
+    "displayName": "Body",
+    "purpose": "본문과 수치"
+   }
+  },
+  "shadows": [
+   {
+    "name": "chip",
+    "value": "inset 0 1px 0 0 rgb(255 255 255 / 0.16), 0 0 0 1px rgb(255 255 255 / 0.13), 0 6px 18px -6px rgb(0 0 0 / 0.5)",
+    "purpose": "3D 위 상태 꼬리표"
+   },
+   {
+    "name": "glass",
+    "value": "0 18px 42px -14px rgb(0 0 0 / 0.6), 0 3px 10px -2px rgb(0 0 0 / 0.3)",
+    "purpose": "유리 카드"
+   },
+   {
+    "name": "glass-sm",
+    "value": "0 6px 18px -6px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.25)",
+    "purpose": "버튼, 모터 칸"
+   }
+  ],
+  "motion": [
+   {
+    "name": "ease-out",
+    "value": "cubic-bezier(0.23, 1, 0.32, 1)",
+    "purpose": "버튼 누름 160ms, 0.97 축소"
+   },
+   {
+    "name": "view-reset",
+    "value": "320ms cubic ease-out",
+    "purpose": "3D 시점 원위치"
+   }
+  ],
+  "breakpoints": [
+   {
+    "name": "wide",
+    "value": "900px"
+   },
+   {
+    "name": "tabs",
+    "value": "1200px"
+   },
+   {
+    "name": "tiny",
+    "value": "359px"
+   }
+  ],
+  "glass": {
+   "chrome": "rgb(18 20 24 / 0.72)",
+   "card": "rgb(34 38 45 / 0.52)",
+   "control": "rgb(255 255 255 / 0.07)",
+   "border": "rgb(255 255 255 / 0.13)",
+   "blur": "blur(20px) saturate(170%)",
+   "blurSm": "blur(12px) saturate(160%)",
+   "fallback": "@supports not backdrop-filter, prefers-reduced-transparency, prefers-contrast: more -> opaque"
+  }
+ },
+ "components": [
+  {
+   "name": "Button",
+   "kind": "button",
+   "refersTo": "button",
+   "description": "기본 조작 단추",
+   "html": "<button class=\"ds-btn\">차단</button>",
+   "css": ".ds-btn{font:600 16px/1.2 Pretendard,sans-serif;min-height:44px;padding:8px 18px;border:1px solid #3c424a;border-radius:10px;background:#23272c;color:#eef0f2;cursor:pointer;transition:transform 160ms cubic-bezier(.23,1,.32,1)}.ds-btn:hover{background:#2d3238}.ds-btn:focus-visible{outline:3px solid #7fb0ff;outline-offset:2px}.ds-btn:active{transform:scale(.97)}"
+  },
+  {
+   "name": "Next Button",
+   "kind": "button",
+   "refersTo": "button-next",
+   "description": "지금 단계에서 다음에 누를 조작",
+   "html": "<button class=\"ds-btn-next\">복귀</button>",
+   "css": ".ds-btn-next{font:600 16px/1.2 Pretendard,sans-serif;min-height:44px;padding:8px 18px;border:1px solid #7fb0ff;border-radius:10px;background:#7fb0ff;color:#0c1624;cursor:pointer}.ds-btn-next:hover{background:#9cc2ff}.ds-btn-next:focus-visible{outline:3px solid #7fb0ff;outline-offset:2px}.ds-btn-next:active{transform:scale(.97)}"
+  },
+  {
+   "name": "Source Badge",
+   "kind": "chip",
+   "refersTo": "",
+   "description": "데이터 출처. 색, 모양, 글자",
+   "html": "<span class=\"ds-badge\"><i></i><b>SIM(시뮬레이션)</b></span>",
+   "css": ".ds-badge{display:inline-flex;align-items:center;gap:8px;padding:5px 13px 5px 11px;border-radius:99px;border:1.5px solid #e0b54a;background:#2a2617;font:600 16px Pretendard,sans-serif}.ds-badge i{width:13px;height:13px;background:#e0b54a;clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}.ds-badge b{color:#e0b54a}"
+  },
+  {
+   "name": "Motor Chip",
+   "kind": "chip",
+   "refersTo": "motor-chip",
+   "description": "3D 위 켜진 모터 꼬리표",
+   "html": "<span class=\"ds-chip\">오른쪽 진동 중</span>",
+   "css": ".ds-chip{display:inline-flex;align-items:center;gap:.45em;padding:.5em .8em .5em .65em;border-radius:99px;background:#24282d;color:#eef0f2;font:700 17px Pretendard,sans-serif;box-shadow:0 0 0 1px #3c424a,0 4px 14px rgb(0 0 0/.35)}.ds-chip::before{content:'';width:.6em;height:.6em;border-radius:50%;background:#ff3b28}"
+  },
+  {
+   "name": "Route Card",
+   "kind": "card",
+   "refersTo": "route-card",
+   "description": "지나온 경로 카드",
+   "html": "<section class=\"ds-route\"><h2>지나온 경로 <small>위쪽이 북쪽 · 한 칸 1 m</small></h2><dl><div><dt>걸음</dt><dd>14</dd></div><div><dt>남은 길</dt><dd>10.5 m</dd></div></dl></section>",
+   "css": ".ds-route{background:#1a1d21;border:1px solid #2a2e34;border-radius:16px;padding:18px 20px;color:#eef0f2;font-family:Pretendard,sans-serif}.ds-route h2{font-size:18px;display:flex;justify-content:space-between;margin:0}.ds-route small{font-size:14px;color:#a9b0b8;font-weight:500}.ds-route dl{display:flex;gap:40px;margin:12px 0 0;padding-top:12px;border-top:1px solid #2a2e34}.ds-route dt{color:#a9b0b8;font-size:14px}.ds-route dd{margin:0;font-size:20px;font-weight:700}"
+  }
+ ],
+ "narrative": {
+  "northStar": "The Quiet Instrument",
+  "overview": "**Creative North Star: \"The Quiet Instrument\"** (가정: 소유자에게 확인받지 않은 이름이다)\n\n어두운 방에서도 눈이 편한 계기판처럼, 화면은 조용하고 한 가지만 크게 말한다. 첫 화면은 시안 D의 제품 페이지 구성을 그대로 따른다. 가운데 위에 지시문, 그 아래 큰 3D 벨트, 옆(휴대폰에서는 바로 아래)에 지나온 경로, 맨 아래 단계와 조작이다. 최근 5초 기록, 모터 8개 목록, 작동 원리, 개발 도구는 스크롤 아래에 있다.\n\n색은 세 가지 역할만 한다. 짙은 중립 회색이 바탕과 위계를 만들고, 파랑 하나가 \"가야 할 쪽\"과 \"다음에 누를 단추\"를 말하고, 빨강은 벨트가 보고한 모터 출력에만 쓴다. 장식용 질감, 원색 배경, 실험적인 배치, 화면을 덮는 초대형 글자는 쓰지 않는다(소유자 지시 \"도전적인 디자인은 시도하지마\").",
+  "keyCharacteristics": [
+   "짙은 중립 바탕(#121417), 카드와 바탕은 명도 차이로만 나눈다",
+   "강조색은 파랑 하나, 빨강은 보고된 진동 전용",
+   "벨트가 주인공. 경로는 읽을 수 있는 크기의 카드 하나",
+   "글꼴은 Pretendard 한 가족, 숫자는 고정폭 숫자",
+   "움직임은 누를 때 0.97 축소와 시점 복귀뿐"
+  ],
+  "rules": [
+   {
+    "name": "Reported Red",
+    "body": "빨강은 벨트가 보고한 출력에만 쓴다. 명령, 안내, 경고, 장식에는 쓰지 않는다.",
+    "section": "colors"
+   },
+   {
+    "name": "One Accent",
+    "body": "파랑은 안내 방향과 다음 행동에만 쓴다. 두 번째 강조색을 만들지 않는다.",
+    "section": "colors"
+   },
+   {
+    "name": "Glass Edge",
+    "body": "유리는 경계(머리줄, 카드, 버튼, 배지, 꼬리표)에만 쓰고, 유리 위에 또 유리를 겹치지 않는다.",
+    "section": "colors"
+   }
+  ],
+  "dos": [
+   "**Do** 빨강(#ff3b28)은 HAP로 보고된 출력에만 쓴다.",
+   "**Do** 출처 배지를 모든 화면 크기와 모드에서 보이게 둔다.",
+   "**Do** 상태를 색과 함께 글자나 모양으로 말한다(꼬리표 문구, 배지 모양, 모터 칸 글자).",
+   "**Do** 새 화면 요소는 Graphite Ground / Slate Surface 두 단의 명도로 위계를 만든다."
+  ],
+  "donts": [
+   "**Don't** 원색 배경, 장식 질감, 은유적 시점, 실험적 배치를 쓰지 않는다(소유자 지시).",
+   "**Don't** 파랑 외의 두 번째 강조색을 만들지 않는다.",
+   "**Don't** 고정된 아래 막대로 조작을 띄우지 않는다. 좁은 화면과 큰 글꼴에서 내용을 가린다.",
+   "**Don't** 제어부나 버클을 모터 사이 좁은 옆구리에 두지 않는다. `tools/check.py`의 가림 검사가 0이어야 한다."
+  ]
+ }
+}
