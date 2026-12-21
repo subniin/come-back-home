@@ -1,0 +1,200 @@
+/** 걷기 테스트 오차 분석·보정 계산(순수 함수). 수식은 tools/analyze_test/analyze_test.py와 같다. */
+import { parseStep } from './lineProtocol.js';
+
+export const STEPLEN_MIN = 0.3;
+export const STEPLEN_MAX = 1.2;
+export const MIN_HEADING_STEPS = 5;
+
+const rad = (d) => (d * Math.PI) / 180;
+export const wrap180 = (d) => ((((d + 180) % 360) + 360) % 360) - 180;
+
+export function circMean(degs) {
+  const s = degs.reduce((a, d) => a + Math.sin(rad(d)), 0);
+  const c = degs.reduce((a, d) => a + Math.cos(rad(d)), 0);
+  return ((Math.atan2(s, c) * 180) / Math.PI + 360) % 360;
+}
+
+export function circStd(degs) {
+  const s = degs.reduce((a, d) => a + Math.sin(rad(d)), 0) / degs.length;
+  const c = degs.reduce((a, d) => a + Math.cos(rad(d)), 0) / degs.length;
+  const r = Math.min(1, Math.hypot(s, c));
+  return r > 0 ? (Math.sqrt(-2 * Math.log(r)) * 180) / Math.PI : 180;
+}
+
+function median(v) {
+  const s = [...v].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+function pstdev(v) {
+  const m = v.reduce((a, b) => a + b, 0) / v.length;
+  return Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length);
+}
+
+// ---- 줄 파서 ----
+export function parseTestLog(line) {
+  const p = String(line ?? '').trim().split(',');
+  if (p.length !== 4 || p[0] !== 'TESTLOG' || (p[1] !== 'BEGIN' && p[1] !== 'END')) return null;
+  return { kind: p[1], id: p[2], ms: Number(p[3]) };
+}
+
+function parseKv(parts) {
+  const out = {};
+  for (const kv of parts) {
+    const i = kv.indexOf('=');
+    if (i < 0) continue;
+    const v = Number(kv.slice(i + 1));
+    if (Number.isFinite(v)) out[kv.slice(0, i)] = v;
+  }
+  return out;
+}
+
+export function parseTestSum(line) {
+  const p = String(line ?? '').trim().split(',');
+  if (p[0] !== 'TESTSUM' || p.length < 3) return null;
+  return { id: p[1], ...parseKv(p.slice(2)) };
+}
+
+/** `CAL,steplen=..,headoff=..` 또는 한 값만 있는 줄. 없는 값은 빠진다. */
+export function parseCal(line) {
+  const p = String(line ?? '').trim().split(',');
+  if (p[0] !== 'CAL' || p.length < 2) return null;
+  const kv = parseKv(p.slice(1));
+  return 'steplen' in kv || 'headoff' in kv ? kv : null;
+}
+
+/**
+ * 테스트 구간(TESTLOG BEGIN~END) 줄을 모은다. feed(line)은 시작·끝일 때만 이벤트를 돌려준다.
+ * 끝 이벤트의 test = { id, lines }, lines에는 구간 안의 모든 줄(TESTSUM 포함)이 있다.
+ */
+export function createTestCollector() {
+  let cur = null;
+  return {
+    get active() {
+      return cur ? cur.id : null;
+    },
+    reset() {
+      cur = null;
+    },
+    feed(line) {
+      const log = parseTestLog(line);
+      if (log && log.kind === 'BEGIN') {
+        cur = { id: log.id, lines: [] };
+        return { event: 'begin', id: log.id };
+      }
+      if (log && log.kind === 'END') {
+        const test = cur && cur.id === log.id ? cur : null;
+        cur = null;
+        return test ? { event: 'end', test } : null;
+      }
+      if (cur) cur.lines.push(line);
+      return null;
+    },
+  };
+}
+
+// ---- 한 테스트 분석 ----
+/**
+ * input: { lines, trueDistanceM, trueEndX?, trueEndY?, trueHeading?, pathShape? }
+ * 값을 만들 수 없으면 해당 필드는 null이고 이유가 notes에 들어간다.
+ */
+export function analyzeTest(input) {
+  const { lines = [], trueDistanceM = null, trueEndX = null, trueEndY = null, trueHeading = null, pathShape = 'straight' } = input;
+  const r = {
+    id: null, notes: [], applied: null,
+    measuredDist: null, trueDistance: null, distErrPct: null, endErrM: null,
+    steps: 0, headingMean: null, headingStd: null, headingOffsetErr: null,
+    gapIntervals: 0, gapOutliers: 0,
+    steplenNew: null, headoffNew: null, weight: 0,
+  };
+
+  const steps = lines.map(parseStep).filter(Boolean);
+  const sum = lines.map(parseTestSum).find(Boolean) || null;
+  r.steps = steps.length;
+
+  // 걸음 간격 이상치(중앙값의 0.5배 미만, 1.5배 초과)와 헤딩 흩어짐
+  if (steps.length >= 3) {
+    const dts = steps.slice(1).map((s, i) => s.t - steps[i].t);
+    const med = median(dts);
+    r.gapIntervals = dts.length;
+    r.gapOutliers = dts.filter((d) => d > 1.5 * med || d < 0.5 * med).length;
+  }
+  if (steps.length) r.headingStd = circStd(steps.map((s) => s.heading));
+
+  if (!sum) {
+    r.notes.push('TESTSUM 없음: 테스트를 종료(TEST END)해야 분석할 수 있습니다');
+    return r;
+  }
+  r.id = sum.id;
+  r.applied = { steplen: sum.steplen ?? null, headoff: sum.headoff ?? null };
+  r.measuredDist = sum.dist ?? null;
+
+  // 보폭
+  const ok = (v) => Number.isFinite(v);
+  if (!ok(trueDistanceM) || trueDistanceM <= 0) {
+    r.notes.push('실제 걸은 거리 없음: 보폭 권장값을 계산하지 않습니다');
+  } else if (!ok(sum.dist) || sum.dist <= 0 || !ok(sum.steplen)) {
+    r.notes.push('측정 거리 또는 적용 보폭이 없거나 0: 보폭 권장값을 계산하지 않습니다');
+  } else {
+    r.trueDistance = trueDistanceM;
+    r.distErrPct = ((sum.dist - trueDistanceM) / trueDistanceM) * 100;
+    const v = (sum.steplen * trueDistanceM) / sum.dist;
+    if (v < STEPLEN_MIN || v > STEPLEN_MAX) {
+      r.notes.push(`계산된 보폭 ${v.toFixed(3)} m가 펌웨어 허용 범위(${STEPLEN_MIN}~${STEPLEN_MAX}) 밖입니다: 입력을 확인하세요`);
+    } else {
+      r.steplenNew = v;
+      r.weight = trueDistanceM;
+    }
+  }
+
+  // 종점 오차
+  const hasEnd = ok(trueEndX) && ok(trueEndY);
+  if (hasEnd && ok(sum.x) && ok(sum.y)) r.endErrM = Math.hypot(sum.x - trueEndX, sum.y - trueEndY);
+
+  // 헤딩
+  if (steps.length) r.headingMean = circMean(steps.map((s) => s.heading));
+  if (pathShape !== 'straight') {
+    r.notes.push('직선 테스트가 아님: HEADOFF 권장값을 계산하지 않습니다');
+  } else if (steps.length < MIN_HEADING_STEPS) {
+    r.notes.push(`STEP 줄 ${steps.length}개(최소 ${MIN_HEADING_STEPS}개): HEADOFF 권장값을 계산하지 않습니다. TRACK ON인지 확인하세요`);
+  } else {
+    let th = null;
+    if (hasEnd && Math.hypot(trueEndX, trueEndY) > 0) th = ((Math.atan2(trueEndX, trueEndY) * 180) / Math.PI + 360) % 360;
+    else if (ok(trueHeading)) th = trueHeading;
+    if (th == null) {
+      r.notes.push('실제 진행 방향 없음(종점 x/y 또는 방향 입력 필요): HEADOFF 권장값을 계산하지 않습니다');
+    } else {
+      // STEP 헤딩에는 적용된 오프셋이 이미 들어 있다 → 누적 오프셋으로 환산
+      r.headingOffsetErr = wrap180(th - r.headingMean);
+      r.headoffNew = wrap180((sum.headoff ?? 0) + r.headingOffsetErr);
+    }
+  }
+  return r;
+}
+
+// ---- 여러 테스트 합산 ----
+/** 거리 가중 평균 보폭, 원형 평균 헤딩 오프셋. 표본이 없으면 값은 null이고 이유를 준다. */
+export function combineTests(results) {
+  const sl = results.filter((r) => r.steplenNew != null);
+  const ho = results.filter((r) => r.headoffNew != null);
+  const out = { steplen: null, steplenStd: null, steplenN: sl.length, headoff: null, headoffStd: null, headoffN: ho.length, notes: [] };
+  if (sl.length) {
+    out.steplen = sl.reduce((a, r) => a + r.steplenNew * r.weight, 0) / sl.reduce((a, r) => a + r.weight, 0);
+    out.steplenStd = sl.length > 1 ? pstdev(sl.map((r) => r.steplenNew)) : 0;
+  } else out.notes.push('보폭을 계산할 수 있는 테스트가 없습니다');
+  if (ho.length) {
+    const v = ho.map((r) => r.headoffNew);
+    out.headoff = wrap180(circMean(v));
+    out.headoffStd = ho.length > 1 ? circStd(v) : 0;
+  } else out.notes.push('헤딩 오프셋을 계산할 수 있는 직선 테스트가 없습니다');
+  return out;
+}
+
+/** 권장 명령 문자열 목록. 계산 못 한 값은 빠진다. */
+export function recommendCommands(combined) {
+  const cmds = [];
+  if (combined.steplen != null) cmds.push(`STEPLEN ${combined.steplen.toFixed(3)}`);
+  if (combined.headoff != null) cmds.push(`HEADOFF ${combined.headoff.toFixed(1)}`);
+  return cmds;
+}
