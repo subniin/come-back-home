@@ -147,6 +147,7 @@ export function createStore() {
   function onDisconnect() {
     state.connected = false;
     state.connecting = false;
+    state.liveHeading = null; // 끊긴 뒤 옛 화살표 방향을 보이지 않게 (재연결하면 HEAD가 다시 온다)
     resetHaptic();
   }
 

@@ -237,3 +237,12 @@ test('HEAD turns the arrow without a step; STEP heading is the fallback', () => 
   store.resetSession();
   assert.equal(store.snapshot(80).liveHeading, null);
 });
+
+test('disconnect clears the live heading', () => {
+  const store = createStore();
+  store.onConnect({});
+  store.onLine('HEAD,45.0', 10);
+  assert.equal(store.snapshot(20).liveHeading, 45);
+  store.onDisconnect();
+  assert.equal(store.snapshot(30).liveHeading, null);
+});

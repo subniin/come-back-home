@@ -55,6 +55,7 @@ public final class BleLink {
     private static final int MAX_QUEUE = 32;
     private static final int WANT_MTU = 185;          // 요청만 한다. 실제 값은 기기·펌웨어가 정한다
     private static final long MTU_WAIT_MS = 1000;     // onMtuChanged가 안 오면 이만큼 기다린 뒤 그냥 진행
+    private static final long DISCOVER_RETRY_MS = 300; // discoverServices가 거절되면(다른 GATT 작업 중) 한 번 더
 
     /** 기기에서 온 한 줄. 메인 스레드에서 호출된다 */
     public interface LineListener {
@@ -202,10 +203,10 @@ public final class BleLink {
                     ev("ble", "priority_high", g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH));
                     discovering = false;
                     if (g.requestMtu(WANT_MTU)) {
-                        main.postDelayed(() -> discover(g), MTU_WAIT_MS); // onMtuChanged가 안 오는 기기 대비
+                        main.postDelayed(() -> discover(g, false), MTU_WAIT_MS); // onMtuChanged가 안 오는 기기 대비
                     } else {
                         ev("ble", "mtu_request_failed");
-                        discover(g);
+                        discover(g, false);
                     }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED || gattStatus != BluetoothGatt.GATT_SUCCESS) {
                     main.removeCallbacks(sendLoop);
@@ -232,7 +233,7 @@ public final class BleLink {
         public void onMtuChanged(BluetoothGatt g, int mtu, int gattStatus) {
             main.post(() -> {
                 ev("ble", "mtu", mtu, gattStatus);
-                discover(g); // MTU 교환이 끝난 뒤 서비스 탐색 (GATT 작업은 한 번에 하나)
+                discover(g, false); // MTU 교환이 끝난 뒤 서비스 탐색 (GATT 작업은 한 번에 하나)
             });
         }
 
@@ -283,11 +284,24 @@ public final class BleLink {
         }
     };
 
-    /** 이 연결에서 한 번만 서비스 탐색을 시작한다 (MTU 응답과 대기 시간 중 먼저 오는 쪽) */
-    private void discover(BluetoothGatt g) {
-        if (g != gatt || discovering) return;
-        discovering = true;
-        g.discoverServices();
+    /**
+     * 이 연결에서 한 번만 서비스 탐색을 시작한다 (MTU 응답과 대기 시간 중 먼저 오는 쪽).
+     * discoverServices가 거절되면(MTU 교환이 아직 진행 중 등) 300ms 뒤 한 번 더 하고,
+     * 그래도 안 되면 연결을 끊어 기존 재연결 경로로 넘긴다. "서비스 탐색 중"에 영원히 머물지 않게.
+     */
+    private void discover(BluetoothGatt g, boolean isRetry) {
+        if (g != gatt || discovering) return; // 정리한 연결의 늦은 호출, 또는 이미 시작함
+        if (g.discoverServices()) {
+            discovering = true;
+            return;
+        }
+        ev("ble", "discover_failed", isRetry);
+        if (!isRetry) {
+            main.postDelayed(() -> discover(g, true), DISCOVER_RETRY_MS);
+        } else {
+            status = "서비스 탐색 실패, 재연결";
+            g.disconnect(); // onConnectionStateChange(DISCONNECTED)가 정리하고 재연결한다
+        }
     }
 
     /** TX Notify를 켠다. 못 켜면 수신 없이 송신만 시작한다 */
