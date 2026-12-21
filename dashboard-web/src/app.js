@@ -151,10 +151,13 @@ function drawTimeline(snap) {
   const line = css('--line');
   const mut = css('--mut');
   ctx.textBaseline = 'middle';
+  // 눈금 사이가 글자보다 좁으면(첫 글자는 왼쪽 정렬이라 1.5배가 필요) 2초 간격 글자만 쓴다
+  const thin = span / 5 < ctx.measureText('5초 전').width * 1.5 + fs * 0.5;
   for (let i = 0; i <= 5; i++) {
     const x = Math.round(x0 + (span * i) / 5) + 0.5;
     ctx.fillStyle = line;
     ctx.fillRect(x, 0, 1, h - axis);
+    if (thin && i % 2 === 0) continue;
     ctx.fillStyle = mut;
     ctx.textAlign = i === 5 ? 'right' : i ? 'center' : 'left';
     ctx.fillText(i === 5 ? '지금' : `${5 - i}초 전`, i === 5 ? w - 2 : x, h - fs * 0.8);
