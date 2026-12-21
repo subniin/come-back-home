@@ -83,8 +83,13 @@ IMU <accG> <headDeg>
 | `STATUS` | 단계, 모드, 위치, 헤딩, 노드·간선 수, 안내 방향, 햅틱 |
 | `DUMP` | 위치, 노드, 간선, 복귀 경로 CSV |
 | `TRACK ON` / `TRACK OFF` | 걸음마다 `STEP` 로그. 기본은 꺼짐 |
+| `TEST BEGIN <id>` | id는 공백 없는 문자열. `START`처럼 경로 기록을 초기화하고 `TESTLOG,BEGIN,<id>,<ms>`. `RECORDING` 중이어도 다시 시작 |
+| `TEST END` | `TESTSUM,...` 한 줄 + `TESTLOG,END,<id>,<ms>`. `TEST BEGIN` 없이 보내면 `ERR` |
+| `STEPLEN <m>` | 보폭 설정(0.3~1.2). NVS에 저장, 응답 `CAL,steplen=<m>`. 범위 밖이면 `ERR,STEPLEN 0.3~1.2` |
+| `HEADOFF <deg>` | 헤딩 오프셋(-180~180). 모든 헤딩에 더함. NVS에 저장, 응답 `CAL,headoff=<deg>` |
+| `CAL` / `CAL RESET` | 현재 보정값 `CAL,steplen=..,headoff=..` 출력 / 기본값(config.h 보폭, 오프셋 0)으로 복원 후 출력 |
 
-그 밖의 명령은 `ERR,unknown command: <명령>`으로 응답한다. `ENV`, `AUTO`, `SIG`, `TEST`가 여기에 해당한다.
+그 밖의 명령은 `ERR,unknown command: <명령>`으로 응답한다. `ENV`, `AUTO`, `SIG`가 여기에 해당한다.
 
 ### 3.3 앱이 실제로 보내는 줄
 
@@ -96,7 +101,19 @@ IMU <accG> <headDeg>
 
 대시보드의 `ENV IN` / `ENV OUT` / `AUTO`는 현재 펌웨어가 받지 않는다. 실내외 전환은 허리 스위치 3번(GPIO 21) 또는 BOOT 버튼 길게 누르기로만 된다. 전환되면 `ENV,INDOOR` 또는 `ENV,OUTDOOR`가 나온다. 모드 값만 바뀌고, 안내는 두 모드 모두 PDR 되짚기다.
 
-웹 대시보드(`dashboard-web/`)는 `START`, `RETURN`, `CANCEL`, `BLOCK`, `DIR 0`~`DIR 7`, `OFF`, `SIM STEP`, `SIM HEAD`, 연결 직후 `TRACK ON`을 보낸다. `ENV`/`AUTO`는 보내지 않는다.
+웹 대시보드(`dashboard-web/`)는 `START`, `RETURN`, `CANCEL`, `BLOCK`, `DIR 0`~`DIR 7`, `OFF`, `SIM STEP`, `SIM HEAD`, 연결 직후 `TRACK ON`, 보정 패널의 `TEST BEGIN`/`TEST END`/`STEPLEN`/`HEADOFF`/`CAL`/`CAL RESET`을 보낸다. `ENV`/`AUTO`는 보내지 않는다.
+
+#### 웹 대시보드 보정 패널 (걸음 오차 분석)
+
+화면 아래 "보정 · 걸음 오차 분석"을 연다. 벨트를 연결하거나 시뮬레이션 중에만 단추가 켜진다. `TRACK ON`이어야 `STEP` 줄이 온다(연결 직후 자동).
+
+1. 테스트 이름을 넣고 **테스트 시작** → 직선으로 걷는다(출발점이 원점, x 동쪽, y 북쪽, 헤딩 0=북 시계 방향) → **테스트 종료**.
+2. 실제 걸은 거리(m)를 넣는다. 직선이면 실제 종점 x·y 또는 실제 진행 방향(°)도 넣는다. 직선이 아니면 경로를 "직선 아님"으로 둔다(헤딩 권장값 없음).
+3. 결과 표: 거리 오차 %, 종점 오차 m, 헤딩 평균·표준편차·오프셋 오차, 걸음 간격 이상치. 입력이 모자라면 값 대신 이유가 나온다.
+4. 권장값: `steplen_new = 적용 보폭 × 실제 거리 ÷ 측정 거리`, `headoff_new = 적용 오프셋 + (실제 방향 − STEP 헤딩 원형 평균)`. **적용**을 누르면 `STEPLEN`, `HEADOFF`, `CAL`을 차례로 보낸다. **CAL RESET**은 기본값으로 되돌린다.
+5. **이력에 저장**하면 브라우저 `localStorage`(`cbh.calibration.history.v1`, 최대 30개)에 남는다. 체크한 테스트는 합산해(보폭은 거리 가중 평균, 헤딩은 원형 평균, 표준편차 함께) 권장값을 만든다. **JSON 복사**로 내보낸다(다운로드 없음).
+
+시뮬레이션에서도 같은 명령이 동작한다(기본 보폭 0.7 m, `SIM STEP <방위> [n]`의 방위에 `HEADOFF`가 더해져 `STEP` 헤딩이 된다). 시뮬레이터 센서는 오차가 없으므로 권장값은 적용 중인 값과 같게 나온다. 계산식은 `tools/analyze_test/analyze_test.py`와 같고 `dashboard-web/src/calibration.js`에 있다.
 
 ---
 
@@ -120,6 +137,9 @@ Android 대시보드가 파싱하는 줄은 `STEP`, `GUIDE`, `PHASE`다. 웹 대
 | 맞춤 | `SNAP,node=<id>,shift=(dx,dy),<m>m` | 모퉁이 맞춤이 일어났을 때 |
 | 맞춤 | `SNAP,ON` / `SNAP,OFF` | `SNAP` 명령 |
 | 추적 | `TRACK,ON` / `TRACK,OFF` | `TRACK` 명령 |
+| 테스트 | `TESTLOG,BEGIN,<id>,<ms>` / `TESTLOG,END,<id>,<ms>` | `TEST BEGIN` / `TEST END` |
+| 테스트 | `TESTSUM,<id>,steps=<n>,x=<m>,y=<m>,head=<deg>,dist=<m>,steplen=<m>,headoff=<deg>,snap=<0\|1>` | `TEST END`. dist = 걸음 누적 이동거리, x/y = 원점 기준 현재 위치 |
+| 보정 | `CAL,steplen=<m>` / `CAL,headoff=<deg>` / `CAL,steplen=..,headoff=..` | `STEPLEN` / `HEADOFF` / `CAL` |
 | 모드 | `ENV,INDOOR` / `ENV,OUTDOOR` | 스위치·BOOT 길게 |
 | 스위치 | `SW,<1-4>,GPIO<pin>` | 허리 스위치 눌림 |
 | 모터 | `MOTOR,DIR,<0-7>` / `MOTOR,OFF` | `DIR` / `OFF` |

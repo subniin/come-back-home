@@ -16,6 +16,7 @@ ComebackHome/
 │   └─ controller.*        단계 관리(기록→복귀→도착), 버튼·명령어 처리
 ├─ test/sim_test.cpp       PC 시뮬레이션 테스트 (백트래킹 시나리오는 SELFTEST와 공유)
 ├─ test/step_heading_test.cpp  걸음 헤딩 평균 테스트
+├─ test/calibration_test.cpp   TEST BEGIN/END, STEPLEN, HEADOFF, CAL 테스트
 └─ docs/haptic_spec.md (저장소 루트의 docs/)     햅틱 신호 체계 (다른 팀 공유용)
 ```
 VS Code(PlatformIO)는 폴더를 열고 빌드하면 되고, 보드는 *ESP32 Dev Module*이다. `firmware.ino`는 빈 파일이다. 실제 진입점은 `src/main.cpp`다. BLE만 따로 확인할 때는 `tools/ble_link_test/ble_link_test.ino`를 Arduino IDE로 올린다.
@@ -52,17 +53,30 @@ DUMP                  ← 노드/간선/경로 CSV (실제 경로와 비교·시
 ## 알고리즘만 확인 (SELFTEST)
 시리얼 모니터에 `SELFTEST`를 입력하면 `src/core/pdr_selftest.cpp` 맨 위에 변수로 정의한 걸음 데이터 4종(ㄱ자, 막다른 길 되짚기, 순환로+차단, 외길+차단)을 알고리즘에 넣고 PASS/FAIL을 출력한다. `SELFTEST NOISE 15`로 헤딩 노이즈를 바꿀 수 있다.
 
+## 보정과 테스트 로그
+걸음 기반 PDR의 거리·방향 오차를 로그로 분석해 보정값을 구하고 펌웨어에 적용한다.
+```
+TEST BEGIN walk01   ← 경로 기록 초기화(START와 동일) + TESTLOG,BEGIN,walk01,<ms>
+(걷기)
+TEST END            ← TESTSUM,walk01,steps=..,x=..,y=..,head=..,dist=..,steplen=..,headoff=..,snap=.. + TESTLOG,END
+STEPLEN 0.66        ← 보폭 0.3~1.2m. NVS 저장(재부팅 후 유지), CAL,steplen=0.660
+HEADOFF -8.5        ← 헤딩 오프셋 -180~180°. 모든 헤딩에 한 번 더함. NVS 저장
+CAL / CAL RESET     ← 현재 보정값 출력 / config.h 기본값(보폭 0.70, 오프셋 0)으로 복원
+```
+`dist`는 걸음마다 당시 보폭을 더한 이동거리다. `STEP` 로그의 x/y/heading은 보정이 반영된 값이고, 어떤 보정이 적용됐는지는 `TESTSUM`의 `steplen`/`headoff`로 안다. 헤딩 오프셋은 `onHeading`/`onStep` 입력 지점에서 한 번만 더하고 0~360°로 정규화한다. 보폭 기본값은 `config.h`의 `STEP_LENGTH_M`이고, NVS 저장은 `main.cpp`가 맡는다(core는 setter/getter만).
+
 ## PC 테스트
 ```
 cd test
 g++ -std=c++17 -O2 -I../src/core sim_test.cpp ../src/core/*.cpp -o sim && ./sim   # -v: 자세한 로그
 g++ -std=c++17 -I../src step_heading_test.cpp -o step_heading && ./step_heading
+g++ -std=c++17 -I../src/core calibration_test.cpp ../src/core/*.cpp -o calibration && ./calibration
 ```
 
 ## 팀원과 맞춰야 할 것
 - **센서/앱 담당:** 폰 앱이 BLE로 `IMU <accG> <headDeg>`를 50Hz로 보내면 된다. ESP32에 센서를 직접 달 경우에는 `src/main.cpp`의 `readImu`를 채운다. 헤딩은 0~360° 시계방향이다. 센싱 앱은 폰 자세와 무관한 정면 헤딩을 쓰고, 시작 약 2초 동안 자북에 맞춘 뒤 `GAME_ROTATION_VECTOR`를 유지한다.
 - **하드웨어 담당:** `MOTOR_PINS` 핀 번호를 맞춰야 한다. 모터는 드라이버를 거쳐 연결해야 하며, 전체 진동(STOP, NO_ROUTE) 신호에서는 8개가 동시에 켜지므로 전류 용량을 확인해야 한다.
-- **앱 담당:** 펌웨어가 받는 줄은 `IMU`와 명령 `HELP`, `START`, `RETURN`, `CANCEL`, `MARK`, `BLOCK`, `DIR`, `OFF`, `SNAP`, `SIM`, `SELFTEST`, `STATUS`, `DUMP`, `TRACK`이다. 그 밖의 명령(`ENV`, `AUTO`, `SIG` 등)은 `ERR,unknown command`로 응답한다. 대시보드 앱은 아직 `ENV IN` / `ENV OUT` / `AUTO`를 보낸다. 실내외 전환은 허리 스위치 3번 또는 BOOT 길게 누르기로만 된다. 통신 줄 형식은 저장소 `docs/protocol.md`를 본다.
+- **앱 담당:** 펌웨어가 받는 줄은 `IMU`와 명령 `HELP`, `START`, `RETURN`, `CANCEL`, `MARK`, `BLOCK`, `DIR`, `OFF`, `SNAP`, `SIM`, `SELFTEST`, `STATUS`, `DUMP`, `TRACK`, `TEST`, `STEPLEN`, `HEADOFF`, `CAL`이다. 그 밖의 명령(`ENV`, `AUTO`, `SIG` 등)은 `ERR,unknown command`로 응답한다. 대시보드 앱은 아직 `ENV IN` / `ENV OUT` / `AUTO`를 보낸다. 실내외 전환은 허리 스위치 3번 또는 BOOT 길게 누르기로만 된다. 통신 줄 형식은 저장소 `docs/protocol.md`를 본다.
 
 ## 한계
 - PDR은 걸을수록 오차가 쌓인다. 50m 정도까지는 현실적인 범위지만, 그 이상은 UWB 같은 보정 수단이 필요하다.
