@@ -13,6 +13,15 @@ constexpr uint16_t DIR_PULSE_MS     = 250;   // 방향 신호 1회 진동 길이
 constexpr uint16_t DIR_PERIOD_MS    = 1200;  // 방향 신호 반복 주기
 constexpr float    SECTOR_HYST_DEG  = 7.0f;  // 방향 경계에서 모터가 깜빡이며 바뀌는 것 방지
 
+// ---------------- 방향 진동 세기 차등 (docs/haptic_gradient_design.md) ----------------
+// 전부 실측 전 추정값. 기본은 꺼짐(기존 ON/OFF). 'GRAD ON' 명령으로 켠다.
+constexpr bool     GRAD_DEFAULT_ON  = false; // 부팅 때 차등 모드. 실측·인지율 비교 전에는 false
+constexpr uint8_t  GRAD_WEAK_DUTY   = 150;   // 양옆(±45°) 모터 듀티(0~255). 모터 시작 듀티보다 높아야 함
+constexpr uint8_t  GRAD_KICK_DUTY   = 255;   // 약한 모터가 꺼진 상태에서 켜질 때의 시동 듀티
+constexpr uint16_t GRAD_KICK_MS     = 30;    // 시동 시간. 0이면 킥 없음 (HAPD 보고에는 넣지 않음)
+constexpr uint32_t GRAD_PWM_HZ      = 20000; // LEDC 주파수 (가청 대역 밖)
+constexpr uint8_t  GRAD_PWM_BITS    = 8;     // LEDC 해상도 (듀티 0~255)
+
 // ---------------- PDR / 경로 기록 ----------------
 constexpr float STEP_LENGTH_M       = 0.70f; // 보폭 (피험자별로 보정 권장)
 constexpr float TURN_DEG            = 35.0f; // 이 각도 이상 꺾이면 방향전환으로 판단

@@ -22,7 +22,7 @@ const char* phaseName(Phase p);
 
 class Controller {
  public:
-  void begin(MotorWriteFn motor, LogFn log);
+  void begin(MotorWriteFn motor, LogFn log, DutyWriteFn duty = nullptr);
   void tick(uint32_t now);
 
   // ---- 센서 입력 ----
@@ -72,6 +72,7 @@ class Controller {
   uint8_t guideDir_ = 255;
   uint32_t lastGuideMs_ = 0;
   uint8_t lastHapMask_ = 0;
+  uint8_t lastDuty_[8] = {0};  // 마지막으로 HAPD로 보고한 듀티
   uint32_t lastHapMs_ = 0;
   bool hapReported_ = false;
   bool track_ = false;

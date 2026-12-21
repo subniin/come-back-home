@@ -53,6 +53,42 @@ void motorWrite(uint8_t i, bool on) {
   digitalWrite(MOTOR_PINS[i], on ? HIGH : LOW);
 }
 
+// 듀티 출력 (세기 차등 모드용, docs/haptic_gradient_design.md).
+// 0과 255는 지금처럼 디지털 출력이고, 그 사이 값일 때만 그 핀을 LEDC(PWM)에 붙인다.
+// → 차등 모드를 켜지 않으면 LEDC는 한 번도 쓰이지 않는다.
+// LEDC API: platformio.ini가 버전을 고정하지 않아 레지스트리 정식판(Arduino-ESP32 코어 2.x)을 기준으로 하고, 3.x도 빌드되게 분기한다. (ESP32 빌드는 아직 확인 못 함)
+static bool motorPwm[8] = {false};
+void motorDuty(uint8_t i, uint8_t duty) {
+  uint8_t pin = MOTOR_PINS[i];
+  if (duty == 0 || duty == 255) {
+    if (motorPwm[i]) {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+      ledcDetach(pin);
+#else
+      ledcDetachPin(pin);
+#endif
+      pinMode(pin, OUTPUT);
+      motorPwm[i] = false;
+    }
+    digitalWrite(pin, duty ? HIGH : LOW);
+    return;
+  }
+  if (!motorPwm[i]) {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+    ledcAttach(pin, cfg::GRAD_PWM_HZ, cfg::GRAD_PWM_BITS);
+#else
+    ledcSetup(i, cfg::GRAD_PWM_HZ, cfg::GRAD_PWM_BITS);  // 채널 번호 = 모터 번호 (0~7)
+    ledcAttachPin(pin, i);
+#endif
+    motorPwm[i] = true;
+  }
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcWrite(pin, duty);
+#else
+  ledcWrite(i, duty);
+#endif
+}
+
 void logLine(const char* s) {
   Serial.println(s);
   if (bleConnected && txChar) {  // 기본 MTU(20바이트) 단위로 쪼개서 전송
@@ -136,7 +172,7 @@ void setup() {
   for (uint8_t p : SWITCH_PINS) pinMode(p, INPUT_PULLUP);
 
   cmdQueue = xQueueCreate(8, sizeof(CmdMsg));
-  ctrl.begin(motorWrite, logLine);
+  ctrl.begin(motorWrite, logLine, motorDuty);
   setupBle();
 }
 

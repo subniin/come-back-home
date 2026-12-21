@@ -31,9 +31,9 @@ void Controller::logf(const char* fmt, ...) {
   log_(buf);
 }
 
-void Controller::begin(MotorWriteFn motor, LogFn log) {
+void Controller::begin(MotorWriteFn motor, LogFn log, DutyWriteFn duty) {
   log_ = log;
-  belt_.begin(motor);
+  belt_.begin(motor, duty);
   lastHapMask_ = 0;
   lastHapMs_ = 0;
   hapReported_ = false;
@@ -43,11 +43,24 @@ void Controller::begin(MotorWriteFn motor, LogFn log) {
 void Controller::reportHaptic(uint32_t now) {
   static constexpr uint32_t HAP_HEARTBEAT_MS = 1000;
   uint8_t mask = belt_.outputMask();
-  if (!hapReported_ || mask != lastHapMask_ || (now - lastHapMs_) >= HAP_HEARTBEAT_MS) {
+  bool hapDue = !hapReported_ || mask != lastHapMask_ || (now - lastHapMs_) >= HAP_HEARTBEAT_MS;
+  if (hapDue) {
     lastHapMask_ = mask;
     lastHapMs_ = now;
     hapReported_ = true;
     logf("HAP,%lu,%02X", (unsigned long)now, (unsigned)mask);
+  }
+  // 세기 보고(HAPD)는 차등 모드에서만. HAP가 나갈 때는 같은 t_ms로 뒤따르고, 듀티만 바뀌어도 나간다.
+  if (!belt_.gradient()) return;
+  bool changed = false;
+  for (int i = 0; i < 8; i++) if (belt_.duty(i) != lastDuty_[i]) changed = true;
+  if (hapDue || changed) {
+    char hex[17];
+    for (int i = 0; i < 8; i++) {
+      lastDuty_[i] = belt_.duty(i);
+      snprintf(hex + i * 2, 3, "%02X", (unsigned)lastDuty_[i]);
+    }
+    logf("HAPD,%lu,%s", (unsigned long)now, hex);
   }
 }
 
@@ -201,6 +214,7 @@ void Controller::onCommand(const char* line, uint32_t now) {
     logf("SELFTEST [1-%d] | SELFTEST NOISE deg   (PDR 백트래킹 알고리즘 자가 테스트)", pdrSelfTestCount());
     logf("DIR 0-7 | OFF   (모터 배선 시험: 지정한 방향 모터 진동 / 전체 끄기)");
     logf("SNAP ON/OFF   (복귀 중 모퉁이 자동 맞춤 = 누적 오차 보정)");
+    logf("GRAD ON/OFF | GRAD WEAK 0-255   (방향 진동 세기 차등: 목표 강하게, 양옆 약하게)");
   }
   // ---- 미션 ----
   else if (eq(c, "START"))  startMission();
@@ -239,6 +253,15 @@ void Controller::onCommand(const char* line, uint32_t now) {
       runPdrSelfTest(log_, n >= 2 ? (int)num(1, 0) : 0);
     }
   }
+  // ---- 방향 진동 세기 차등 (기본 꺼짐) ----
+  else if (eq(c, "GRAD")) {
+    if (n >= 2 && eq(tok[1], "ON")) belt_.setGradient(true);
+    else if (n >= 2 && eq(tok[1], "OFF")) belt_.setGradient(false);
+    else if (n >= 3 && eq(tok[1], "WEAK") && num(2, -1) >= 0 && num(2, -1) <= 255) belt_.setWeakDuty((uint8_t)num(2, 0));
+    else if (n != 1) { logf("ERR,GRAD ON|OFF|WEAK 0-255"); return; }
+    hapReported_ = false;  // 모드가 바뀌었으니 HAP/HAPD를 새 t_ms로 다시 보고 (옛 HAPD가 자동 무효)
+    logf("GRAD,%s,weak=%u", belt_.gradient() ? "ON" : "OFF", (unsigned)belt_.weakDuty());
+  }
   // ---- 로그 ----
   else if (eq(c, "SNAP") && n >= 2) { snapOn_ = eq(tok[1], "ON"); logf("SNAP,%s", snapOn_ ? "ON" : "OFF"); }
   else if (eq(c, "STATUS")) status();
@@ -248,9 +271,9 @@ void Controller::onCommand(const char* line, uint32_t now) {
 }
 
 void Controller::status() {
-  logf("STATUS,phase=%s,env=%s,pos=(%.2f,%.2f),heading=%.1f,nodes=%d,edges=%d,guide=%d,haptic=%s",
+  logf("STATUS,phase=%s,env=%s,pos=(%.2f,%.2f),heading=%.1f,nodes=%d,edges=%d,guide=%d,haptic=%s,grad=%s",
        phaseName(phase_), env_ == EnvMode::INDOOR ? "IN" : "OUT", x_, y_, heading_, graph_.nodeCount(), graph_.edgeCount(), guideDir_,
-       signalName(belt_.background()));
+       signalName(belt_.background()), belt_.gradient() ? "ON" : "OFF");
 }
 
 // 실험 후 경로 시각화용 CSV (실제 경로와 비교)
