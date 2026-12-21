@@ -144,6 +144,8 @@ function drawTimeline(snap) {
   ctx.font = `500 ${fs}px ${FONT}`;
   const x0 = Math.ceil(Math.max(...names.map((n) => ctx.measureText(n).width)) + fs * 1.2);
   const axis = fs * 2;
+  // 빈 기록 안내는 방향 이름 칸과 시간 눈금을 비켜 그래프 영역 가운데에 둔다
+  $('timelineEmpty').style.inset = `0 0 ${axis}px ${x0}px`;
   const span = w - x0 - 4;
   const rowH = (h - axis) / 8;
   const line = css('--line');
