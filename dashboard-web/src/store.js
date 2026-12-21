@@ -308,6 +308,8 @@ export function createStore() {
         if (!phase.raw.includes('복귀 취소')) state.steps = [];
         state.guide = null;
       }
+      // IDLE(테스트 종료·중단)도 경로를 비운다. 테스트 결과(TESTSUM)는 보정 패널이 따로 보관한다
+      if (phase.name === 'IDLE') state.steps = [];
       if (phase.name !== 'RETURNING') {
         state.guide = null;
         state.mismatchSince = null;

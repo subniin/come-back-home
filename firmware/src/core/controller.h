@@ -35,8 +35,9 @@ class Controller {
   void onButtonLong(uint32_t now);                      // 실내/실외 전환 (현재 안내 방식은 둘 다 PDR 되짚기)
 
   // ---- 보정값 (런타임 보폭 / 헤딩 오프셋). NVS 저장은 main.cpp가 saver 콜백으로 처리 ----
-  using CalSaveFn = void (*)(float stepLenM, float headOffDeg);
-  void  setCal(float stepLenM, float headOffDeg) { stepLen_ = stepLenM; headOff_ = headOffDeg; }
+  //   saver는 저장 성공 여부를 돌려준다. setCal은 부팅 때 NVS 값을 받으며, 범위 밖·NaN이면 기본값으로 바꾸고 false
+  using CalSaveFn = bool (*)(float stepLenM, float headOffDeg);
+  bool  setCal(float stepLenM, float headOffDeg);
   void  setCalSaver(CalSaveFn f) { calSave_ = f; }
   float stepLen() const { return stepLen_; }
   float headOff() const { return headOff_; }
@@ -45,6 +46,8 @@ class Controller {
   Phase    phase() const { return phase_; }
   EnvMode  envMode() const { return env_; }
   int      snapCount() const { return snapCount_; }
+  uint32_t missions() const { return missions_; }        // START/TEST BEGIN마다 1 증가 (main.cpp가 걸음 헤딩 평균을 비우는 신호)
+  bool     testOn() const { return testOn_; }
   uint8_t  guideDir() const { return guideDir_; }       // 255 = 안내 없음
   float    x() const { return x_; }
   float    y() const { return y_; }
@@ -54,7 +57,7 @@ class Controller {
   const HapticBelt&  belt() const { return belt_; }
 
  private:
-  void startMission();
+  void startMission(uint32_t now);
   void startReturn(uint32_t now);
   void cancelReturn();
   void updateGuidance(uint32_t now);
@@ -68,6 +71,7 @@ class Controller {
   void testBegin(const char* id, uint32_t now);
   void testEnd(uint32_t now);
   void calChanged();
+  bool calBusy(const char* cmd, bool testBegin);
 
   HapticBelt   belt_;
   PathGraph    graph_;
@@ -91,6 +95,7 @@ class Controller {
   float stepLen_ = cfg::STEP_LENGTH_M;  // 런타임 보폭 (STEPLEN)
   float headOff_ = 0;                   // 헤딩 오프셋(도) (HEADOFF) - 센서 입력 지점에서 한 번만 더함
   CalSaveFn calSave_ = nullptr;
+  uint32_t missions_ = 0;
   bool  testOn_ = false;                // TEST BEGIN ~ END 사이
   char  testId_[32] = {0};
   int   steps_ = 0;                     // 미션 시작 후 걸음 수

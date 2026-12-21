@@ -25,7 +25,7 @@ VS Code(PlatformIO)는 폴더를 열고 빌드하면 되고, 보드는 *ESP32 De
 이 펌웨어는 **PDR 경로 기록 + 백트래킹 복귀 안내**만 담당한다. 실외 GPS 안내, ToF 장애물 자동 차단, 원격 조종 모드(`SIG`, `AUTO`), 연결 끊김 시 자율 모드, 사전 지도(`MAP`), 햅틱 인지 실험 모드(`TEST`)는 범위에서 제외했다.
 
 - **허리 유닛 스위치:** GPIO 18/19/21/22 스위치 4개: 경로 기록 시작 / 복귀 시작 / 실내↔실외 전환 / 복귀 취소. 모터 핀에는 작동 확인용 LED가 같이 연결된다.
-- **BOOT 버튼:** 짧게 누를 때마다 대기 → 기록 시작 → 복귀 시작 → (복귀 중) 취소, 길게(1.5초) 누르면 실내↔실외 전환.
+- **BOOT 버튼:** 짧게 누를 때마다 대기 → 기록 시작 → 복귀 시작 → (복귀 중) 취소, 길게(1.5초) 누르면 실내↔실외 전환. 테스트(`TEST BEGIN`) 중 짧게 누르면 복귀하지 않고 테스트를 중단(`ABORTED`)하고 대기로 간다.
 - **모터 배선 시험:** `DIR 0~7`을 보내면 해당 방향 모터만 계속 진동하고, `OFF`를 보내면 전체가 꺼진다. 시험 중에는 복귀 안내가 진동을 덮어쓰지 않으며, `OFF` 뒤에 안내가 다시 나온다.
 - **세기 차등(실험용):** `GRAD ON`을 보내면 방향 진동이 목표 모터 강하게 + 양옆 약하게 나온다. 기본은 꺼짐이라 업로드해도 동작이 같다. `GRAD WEAK 0~255`로 약한 세기를 바꾼다. 값은 모두 추정이라 실보드에서 정한다. 설계: `docs/haptic_gradient_design.md`.
 - **실내↔실외 전환:** 모드 값만 바뀐다(`ENV,INDOOR/OUTDOOR` 로그, 정면 모터 짧게 1번). 실외 GPS 안내를 제외했으므로 안내 방식은 두 모드 모두 PDR 되짚기다.
@@ -56,14 +56,18 @@ DUMP                  ← 노드/간선/경로 CSV (실제 경로와 비교·시
 ## 보정과 테스트 로그
 걸음 기반 PDR의 거리·방향 오차를 로그로 분석해 보정값을 구하고 펌웨어에 적용한다.
 ```
-TEST BEGIN walk01   ← 경로 기록 초기화(START와 동일) + TESTLOG,BEGIN,walk01,<ms>
+TEST BEGIN walk01   ← 경로 기록 초기화(START와 동일) + TRACK ON + TESTLOG,BEGIN,walk01,<ms>  (id는 BLE로 8자 이하)
 (걷기)
-TEST END            ← TESTSUM,walk01,steps=..,x=..,y=..,head=..,dist=..,steplen=..,headoff=..,snap=.. + TESTLOG,END
+TEST END            ← TESTSUM,walk01,steps=..,x=..,y=..,head=..,dist=..,steplen=..,headoff=..,snap=.. + TESTLOG,END + PHASE,IDLE
 STEPLEN 0.66        ← 보폭 0.3~1.2m. NVS 저장(재부팅 후 유지), CAL,steplen=0.660
 HEADOFF -8.5        ← 헤딩 오프셋 -180~180°. 모든 헤딩에 한 번 더함. NVS 저장
 CAL / CAL RESET     ← 현재 보정값 출력 / config.h 기본값(보폭 0.70, 오프셋 0)으로 복원
 ```
-`dist`는 걸음마다 당시 보폭을 더한 이동거리다. `STEP` 로그의 x/y/heading은 보정이 반영된 값이고, 어떤 보정이 적용됐는지는 `TESTSUM`의 `steplen`/`headoff`로 안다. 헤딩 오프셋은 `onHeading`/`onStep` 입력 지점에서 한 번만 더하고 0~360°로 정규화한다. 보폭 기본값은 `config.h`의 `STEP_LENGTH_M`이고, NVS 저장은 `main.cpp`가 맡는다(core는 setter/getter만).
+`dist`는 걸음마다 당시 보폭을 더한 이동거리다. `STEP` 로그의 x/y/heading은 보정이 반영된 값이고, 어떤 보정이 적용됐는지는 `TESTSUM`의 `steplen`/`headoff`로 안다. 헤딩 오프셋은 `onHeading`/`onStep` 입력 지점에서 한 번만 더하고 0~360°로 정규화한다. 보폭 기본값은 `config.h`의 `STEP_LENGTH_M`이고, NVS 저장은 `main.cpp`가 맡는다(core는 setter/getter와 부팅 값 범위 검사만).
+
+`STEPLEN`/`HEADOFF`/`CAL RESET`은 대기(`IDLE`)에서만 받고, 그 밖의 단계(테스트 중, 기록·복귀 중, 도착·경로 없음)에서는 `ERR,BUSY,<명령>,<단계>`로 거절한다. 기록한 경로와 복귀, 한 테스트의 걸음이 다른 보폭·오프셋을 쓰면 안 되기 때문이다. `TEST END`가 `IDLE`로 가므로 "테스트 → `TEST END` → 보정 적용" 순서로 쓴다. `TEST BEGIN`은 복귀 중과 테스트가 아닌 기록 중에만 거절하고, 테스트 중 `RETURN`도 거절한다. 테스트 중 `START`(스위치 1번)는 `TESTLOG,END,<id>,<ms>,ABORTED`를 낸 뒤 새 미션을 시작하고, BOOT 짧게는 같은 줄을 낸 뒤 `IDLE`로 간다. 새 미션마다 `main.cpp`가 걸음 헤딩 평균(`StepHeading`)을 비운다. 자세한 규칙은 `docs/protocol.md` 3.2.
+
+`HEADOFF` 주의: 폰 센싱 앱은 켤 때마다 자북에 다시 맞추므로 헤딩 오차가 앱 세션마다 다르다. 센싱 앱을 다시 켰으면 다시 잰다. 상수 오프셋은 기록과 복귀에 같이 들어가 되짚기에서는 상쇄되므로 주로 화면·지도 방향 맞춤용이다. 자이로 드리프트는 보정하지 않는다(아래 한계).
 
 ## PC 테스트
 ```
@@ -80,5 +84,6 @@ g++ -std=c++17 -I../src/core calibration_test.cpp ../src/core/*.cpp -o calibrati
 
 ## 한계
 - PDR은 걸을수록 오차가 쌓인다. 50m 정도까지는 현실적인 범위지만, 그 이상은 UWB 같은 보정 수단이 필요하다.
+- 자이로 헤딩 드리프트(시간에 따라 변하는 헤딩 오차)는 보정하지 않는다. `HEADOFF`는 상수라 드리프트를 못 따라가고, 모퉁이 맞춤은 위치만 옮긴다.
 - 노드 병합은 PDR 좌표 기준이라서, 드리프트가 크면 실제로는 다른 지점인데 같은 노드로 합쳐질 수 있다. `MERGE_RADIUS_M`을 실험으로 조정해야 한다.
 - 시뮬레이션은 사용자가 진동을 그대로 따라간다고 가정한 논리 검증이다. 실제 복귀 성공률은 필드 테스트로 측정해야 한다.

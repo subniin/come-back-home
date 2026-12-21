@@ -33,6 +33,7 @@ class StepDetector {
 // 걸음 헤딩 평균
 //  - 허리는 걸을 때 좌우로 흔들려 걸음 순간의 헤딩 한 값은 튄다
 //  - 헤딩 샘플을 add()로 계속 넣고, 걸음이 검출되면 onStep()이 직전 2걸음(보행 1주기) 동안의 원형 평균을 돌려준다
+//  - 첫 걸음이거나 직전 걸음과 STEP_HEADING_GAP_MS 넘게 떨어지면(멈춰 섰다가 출발) 쌓인 샘플을 버리고 지금 헤딩을 쓴다
 class StepHeading {
  public:
   void add(float deg) {
@@ -40,7 +41,16 @@ class StepHeading {
     s_[1] += sinf(r);
     c_[1] += cosf(r);
   }
-  float onStep(float fallbackDeg) {
+  // 미션 시작 때 호출: 이전 미션의 샘플과 걸음 시각을 버린다 (다음 걸음은 첫 걸음처럼 지금 헤딩)
+  void reset() { *this = StepHeading(); }
+  float onStep(float fallbackDeg, uint32_t nowMs) {
+    bool gap = !stepped_ || nowMs - lastMs_ > cfg::STEP_HEADING_GAP_MS;
+    stepped_ = true;
+    lastMs_ = nowMs;
+    if (gap) {
+      s_[0] = s_[1] = c_[0] = c_[1] = 0;
+      return fallbackDeg;
+    }
     float s = s_[0] + s_[1], c = c_[0] + c_[1];
     s_[0] = s_[1]; c_[0] = c_[1];
     s_[1] = c_[1] = 0;
@@ -52,6 +62,8 @@ class StepHeading {
  private:
   static constexpr float kRad = 0.01745329252f;
   float s_[2] = {0, 0}, c_[2] = {0, 0};  // [0] 직전 걸음 구간, [1] 지금 걸음 구간
+  bool stepped_ = false;
+  uint32_t lastMs_ = 0;
 };
 
 }  // namespace chh

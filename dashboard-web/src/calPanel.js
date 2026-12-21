@@ -3,7 +3,10 @@ import { analyzeTest, combineTests, createTestCollector, parseCal, recommendComm
 const KEY = 'cbh.calibration.history.v1';
 const MAX_HISTORY = 30;
 const MAX_LINES = 400;
-const ID_RE = /^[A-Za-z0-9_-]{1,16}$/;
+// BLE 쓰기 한 번이 20바이트이고 펌웨어는 나뉜 쓰기를 잇지 않는다: 'TEST BEGIN ' 11 + 이름 + 개행 1 ≤ 20
+const ID_RE = /^[A-Za-z0-9_-]{1,8}$/;
+const BUSY_RE = /^ERR,BUSY,([A-Z]+),([A-Z_]+)/;
+const CAL_ERR_RE = /^ERR,(STEPLEN|HEADOFF|CAL)\b/;
 
 function loadHistory() {
   try {
@@ -89,7 +92,7 @@ export function createCalPanel({ $, send, warn }) {
     const rec = $('calRec');
     rec.classList.toggle('ready', cmds.length > 0);
     rec.textContent = cmds.length
-      ? `${cmds.join('  ·  ')}  (보폭 n=${combined.steplenN}${combined.steplenStd != null ? `, 표준편차 ${combined.steplenStd.toFixed(3)}` : ''}; 헤딩 n=${combined.headoffN}${combined.headoffStd != null ? `, 표준편차 ${combined.headoffStd.toFixed(1)}°` : ''})`
+      ? `${cmds.join('  ·  ')}  (보폭 n=${combined.steplenN}${combined.steplenStd != null ? `, 표준편차 ${combined.steplenStd.toFixed(3)}` : ''}; 헤딩 n=${combined.headoffN}${combined.headoffStd != null ? `, 표준편차 ${combined.headoffStd.toFixed(1)}°` : ''})${combined.excluded ? ` · ${combined.notes[0]}` : ''}`
       : `계산된 권장값이 없습니다. ${used.length ? combined.notes.join(' / ') : '테스트를 끝내고 실제 값을 입력하세요.'}`;
     $('calCur').textContent = cal
       ? `현재 펌웨어 값: 보폭 ${f(cal.steplen, 3, ' m')} · 헤딩 오프셋 ${f(cal.headoff, 1, '°')}`
@@ -131,6 +134,27 @@ export function createCalPanel({ $, send, warn }) {
   return {
     /** 받은 줄 하나. 시작·끝 이벤트와 CAL 값을 챙긴다. */
     ingest(line) {
+      // 펌웨어가 거절한 보정·테스트 명령은 조용히 넘기지 않는다
+      const busy = BUSY_RE.exec(String(line ?? ''));
+      if (busy) {
+        const where = { RETURNING: '복귀 안내 중', RECORDING: '경로 기록 중', TEST: '테스트 중', ARRIVED: '도착 상태', NO_ROUTE: '경로 없음 상태' }[busy[2]] || busy[2];
+        const what = { TEST: '테스트를 시작하지', RETURN: '복귀를 시작하지' }[busy[1]] || '보정값을 바꾸지';
+        // 보정값은 IDLE에서만 바뀐다. IDLE은 테스트 종료(TEST END) 뒤에 된다
+        const how = busy[1] === 'TEST'
+          ? '미션을 끝낸 뒤(도착·경로 없음) 다시 시작하세요'
+          : busy[2] === 'TEST' ? '테스트를 종료한 뒤 적용하세요'
+            : busy[2] === 'ARRIVED' || busy[2] === 'NO_ROUTE'
+              ? '테스트를 시작·종료해 대기(IDLE) 상태로 만든 뒤 적용하세요'
+              : '먼저 미션을 끝내고(도착·경로 없음) 테스트를 시작·종료해 대기(IDLE) 상태로 만든 뒤 적용하세요';
+        const msg = `벨트가 지금 ${where}입니다. ${what} 않았어요. ${how}`;
+        setState(msg);
+        warn(msg);
+        return;
+      }
+      if (CAL_ERR_RE.test(String(line ?? ''))) {
+        warn(`보정 명령 오류: ${line}`);
+        return;
+      }
       const calv = parseCal(line);
       if (calv) {
         cal = { ...(cal || { steplen: null, headoff: null }), ...calv };
@@ -145,7 +169,8 @@ export function createCalPanel({ $, send, warn }) {
       } else {
         cur = { id: ev.test.id, lines: ev.test.lines, saved: false };
         const sum = ev.test.lines.some((l) => l.startsWith('TESTSUM,'));
-        setState(sum ? `테스트 "${ev.test.id}" 끝. 실제 값을 입력하면 분석합니다.` : `테스트 "${ev.test.id}" 끝났지만 TESTSUM이 없습니다.`);
+        if (ev.aborted) setState(`테스트 "${ev.test.id}"가 START로 중단됐습니다. 다시 시작하세요.`);
+        else setState(sum ? `테스트 "${ev.test.id}" 끝. 실제 값을 입력하면 분석합니다.` : `테스트 "${ev.test.id}" 끝났지만 TESTSUM이 없습니다.`);
       }
       render();
     },
@@ -163,7 +188,7 @@ export function createCalPanel({ $, send, warn }) {
       $('btnTestBegin').onclick = () => {
         const id = $('calTestId').value.trim();
         if (!ID_RE.test(id)) {
-          warn('테스트 이름은 영문·숫자·-·_ 16자 이하로 쓰세요');
+          warn('테스트 이름은 영문·숫자·-·_ 8자 이하로 쓰세요 (BLE 한 줄 20바이트 제한)');
           return;
         }
         send(`TEST BEGIN ${id}`);
