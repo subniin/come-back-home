@@ -44,14 +44,16 @@ void Controller::tick(uint32_t now) {
 }
 
 // =============================== 센서 ===============================
-void Controller::onHeading(float h) { heading_ = wrap360(h); }
+void Controller::onHeading(float h) { heading_ = wrap360(h + headOff_); }
 
 void Controller::onStep(float h, uint32_t now) {
-  heading_ = wrap360(h);
+  heading_ = wrap360(h + headOff_);
   if (phase_ == Phase::IDLE) return;
   float px = x_, py = y_;
-  x_ += cfg::STEP_LENGTH_M * sinf(heading_ * DEG2RAD);
-  y_ += cfg::STEP_LENGTH_M * cosf(heading_ * DEG2RAD);
+  x_ += stepLen_ * sinf(heading_ * DEG2RAD);
+  y_ += stepLen_ * cosf(heading_ * DEG2RAD);
+  steps_++;
+  distM_ += stepLen_;
   // 복귀 중에도 기록 유지: 실제로 걸은 길이므로 그래프에 추가해도 안전 (취소 후 재진입 대비)
   if (phase_ == Phase::RECORDING || phase_ == Phase::RETURNING) {
     rec_.onStep(px, py, x_, y_, heading_);
@@ -78,6 +80,7 @@ void Controller::startMission() {
   belt_.allOff();
   guideDir_ = 255;
   x_ = 0; y_ = 0;
+  steps_ = 0; distM_ = 0; testOn_ = false;
   rec_.begin(&graph_, x_, y_, heading_);  // 0번 노드 = 출발점(탈출구)
   phase_ = Phase::RECORDING;
   belt_.playOnce(Signal::CONFIRM);
@@ -186,6 +189,8 @@ void Controller::onCommand(const char* line, uint32_t now) {
     logf("SELFTEST [1-%d] | SELFTEST NOISE deg   (PDR 백트래킹 알고리즘 자가 테스트)", pdrSelfTestCount());
     logf("DIR 0-7 | OFF   (모터 배선 시험: 지정한 방향 모터 진동 / 전체 끄기)");
     logf("SNAP ON/OFF   (복귀 중 모퉁이 자동 맞춤 = 누적 오차 보정)");
+    logf("TEST BEGIN <id> | TEST END   (테스트 로그: 기록 초기화 + TESTLOG/TESTSUM)");
+    logf("STEPLEN <m> | HEADOFF <deg> | CAL | CAL RESET   (보폭/헤딩 보정, 재부팅 후 유지)");
   }
   // ---- 미션 ----
   else if (eq(c, "START"))  startMission();
@@ -224,12 +229,58 @@ void Controller::onCommand(const char* line, uint32_t now) {
       runPdrSelfTest(log_, n >= 2 ? (int)num(1, 0) : 0);
     }
   }
+  // ---- 테스트 로그 / 보정 ----
+  else if (eq(c, "TEST") && n >= 2 && eq(tok[1], "BEGIN")) {
+    if (n < 3) logf("ERR,TEST BEGIN <id>"); else testBegin(tok[2], now);
+  }
+  else if (eq(c, "TEST") && n >= 2 && eq(tok[1], "END")) testEnd(now);
+  else if (eq(c, "STEPLEN") && n >= 2) {
+    char* e;
+    double v = strtod(tok[1], &e);
+    if (*e || !(v >= 0.3 && v <= 1.2)) { logf("ERR,STEPLEN 0.3~1.2"); return; }
+    stepLen_ = (float)v;
+    calChanged();
+    logf("CAL,steplen=%.3f", stepLen_);
+  }
+  else if (eq(c, "HEADOFF") && n >= 2) {
+    char* e;
+    double v = strtod(tok[1], &e);
+    if (*e || !(v >= -180.0 && v <= 180.0)) { logf("ERR,HEADOFF -180~180"); return; }
+    headOff_ = (float)v;
+    calChanged();
+    logf("CAL,headoff=%.1f", headOff_);
+  }
+  else if (eq(c, "CAL")) {
+    if (n >= 2 && eq(tok[1], "RESET")) { stepLen_ = cfg::STEP_LENGTH_M; headOff_ = 0; calChanged(); }
+    logf("CAL,steplen=%.3f,headoff=%.1f", stepLen_, headOff_);
+  }
   // ---- 로그 ----
   else if (eq(c, "SNAP") && n >= 2) { snapOn_ = eq(tok[1], "ON"); logf("SNAP,%s", snapOn_ ? "ON" : "OFF"); }
   else if (eq(c, "STATUS")) status();
   else if (eq(c, "DUMP"))   dump();
   else if (eq(c, "TRACK") && n >= 2) { track_ = eq(tok[1], "ON"); logf("TRACK,%s", track_ ? "ON" : "OFF"); }
   else logf("ERR,unknown command: %s", c);
+}
+
+void Controller::calChanged() {
+  if (calSave_) calSave_(stepLen_, headOff_);
+}
+
+// 경로 기록을 START와 같이 초기화하고 테스트 시작 (RECORDING 중이어도 다시 시작)
+void Controller::testBegin(const char* id, uint32_t now) {
+  startMission();
+  strncpy(testId_, id, sizeof(testId_) - 1);
+  testId_[sizeof(testId_) - 1] = 0;
+  testOn_ = true;
+  logf("TESTLOG,BEGIN,%s,%lu", testId_, (unsigned long)now);
+}
+
+void Controller::testEnd(uint32_t now) {
+  if (!testOn_) { logf("ERR,TEST BEGIN 먼저"); return; }
+  logf("TESTSUM,%s,steps=%d,x=%.2f,y=%.2f,head=%.1f,dist=%.2f,steplen=%.3f,headoff=%.1f,snap=%d", testId_, steps_, x_, y_,
+       heading_, distM_, stepLen_, headOff_, snapOn_ ? 1 : 0);
+  logf("TESTLOG,END,%s,%lu", testId_, (unsigned long)now);
+  testOn_ = false;
 }
 
 void Controller::status() {

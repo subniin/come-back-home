@@ -82,8 +82,13 @@ IMU <accG> <headDeg>
 | `STATUS` | 단계, 모드, 위치, 헤딩, 노드·간선 수, 안내 방향, 햅틱 |
 | `DUMP` | 위치, 노드, 간선, 복귀 경로 CSV |
 | `TRACK ON` / `TRACK OFF` | 걸음마다 `STEP` 로그. 기본은 꺼짐 |
+| `TEST BEGIN <id>` | id는 공백 없는 문자열. `START`처럼 경로 기록을 초기화하고 `TESTLOG,BEGIN,<id>,<ms>`. `RECORDING` 중이어도 다시 시작 |
+| `TEST END` | `TESTSUM,...` 한 줄 + `TESTLOG,END,<id>,<ms>`. `TEST BEGIN` 없이 보내면 `ERR` |
+| `STEPLEN <m>` | 보폭 설정(0.3~1.2). NVS에 저장, 응답 `CAL,steplen=<m>`. 범위 밖이면 `ERR,STEPLEN 0.3~1.2` |
+| `HEADOFF <deg>` | 헤딩 오프셋(-180~180). 모든 헤딩에 더함. NVS에 저장, 응답 `CAL,headoff=<deg>` |
+| `CAL` / `CAL RESET` | 현재 보정값 `CAL,steplen=..,headoff=..` 출력 / 기본값(config.h 보폭, 오프셋 0)으로 복원 후 출력 |
 
-그 밖의 명령은 `ERR,unknown command: <명령>`으로 응답한다. `ENV`, `AUTO`, `SIG`, `TEST`가 여기에 해당한다.
+그 밖의 명령은 `ERR,unknown command: <명령>`으로 응답한다. `ENV`, `AUTO`, `SIG`가 여기에 해당한다.
 
 ### 3.3 앱이 실제로 보내는 줄
 
@@ -114,6 +119,9 @@ IMU <accG> <headDeg>
 | 맞춤 | `SNAP,node=<id>,shift=(dx,dy),<m>m` | 모퉁이 맞춤이 일어났을 때 |
 | 맞춤 | `SNAP,ON` / `SNAP,OFF` | `SNAP` 명령 |
 | 추적 | `TRACK,ON` / `TRACK,OFF` | `TRACK` 명령 |
+| 테스트 | `TESTLOG,BEGIN,<id>,<ms>` / `TESTLOG,END,<id>,<ms>` | `TEST BEGIN` / `TEST END` |
+| 테스트 | `TESTSUM,<id>,steps=<n>,x=<m>,y=<m>,head=<deg>,dist=<m>,steplen=<m>,headoff=<deg>,snap=<0\|1>` | `TEST END`. dist = 걸음 누적 이동거리, x/y = 원점 기준 현재 위치 |
+| 보정 | `CAL,steplen=<m>` / `CAL,headoff=<deg>` / `CAL,steplen=..,headoff=..` | `STEPLEN` / `HEADOFF` / `CAL` |
 | 모드 | `ENV,INDOOR` / `ENV,OUTDOOR` | 스위치·BOOT 길게 |
 | 스위치 | `SW,<1-4>,GPIO<pin>` | 허리 스위치 눌림 |
 | 모터 | `MOTOR,DIR,<0-7>` / `MOTOR,OFF` | `DIR` / `OFF` |

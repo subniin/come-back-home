@@ -14,7 +14,7 @@ constexpr uint16_t DIR_PERIOD_MS    = 1200;  // 방향 신호 반복 주기
 constexpr float    SECTOR_HYST_DEG  = 7.0f;  // 방향 경계에서 모터가 깜빡이며 바뀌는 것 방지
 
 // ---------------- PDR / 경로 기록 ----------------
-constexpr float STEP_LENGTH_M       = 0.70f; // 보폭 (피험자별로 보정 권장)
+constexpr float STEP_LENGTH_M       = 0.70f; // 보폭 기본값 (런타임은 STEPLEN 명령으로 변경, NVS 저장)
 constexpr float TURN_DEG            = 35.0f; // 이 각도 이상 꺾이면 방향전환으로 판단
 constexpr int   TURN_CONFIRM_STEPS  = 2;     // 연속 N걸음 꺾여 있어야 노드 생성 (흔들림 무시)
 constexpr float SEG_HEADING_ALPHA   = 0.2f;  // 직진 구간 기준 헤딩 갱신 비율
