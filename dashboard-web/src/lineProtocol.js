@@ -17,6 +17,15 @@ export function parseStep(line) {
   return { t, x, y, heading };
 }
 
+/** `HEAD,<deg>`: 펌웨어 순간 헤딩(보정 포함). TRACK ON일 때 최대 10Hz, 2° 이상 변화 또는 1초마다 */
+export function parseHead(line) {
+  if (line == null) return null;
+  const p = String(line).trim().split(',');
+  if (p.length !== 2 || p[0] !== 'HEAD' || p[1] === '') return null;
+  const heading = Number(p[1]);
+  return Number.isFinite(heading) ? { heading } : null;
+}
+
 export function parseGuide(line) {
   if (line == null) return null;
   const m = GUIDE_RE.exec(String(line).trim());

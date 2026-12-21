@@ -220,3 +220,20 @@ test('PHASE,IDLE (test end or abort) clears the path like a new START', () => {
   assert.equal(store.state.phase, 'IDLE');
   assert.equal(store.state.steps.length, 0);
 });
+
+test('HEAD turns the arrow without a step; STEP heading is the fallback', () => {
+  const store = createStore();
+  store.onConnect({});
+  store.onLine('PHASE,RECORDING', 10);
+  store.onLine('STEP,1,0.0,0.7,0.0', 20);
+  assert.equal(store.snapshot(30).liveHeading, null); // HEAD가 없으면(옛 펌웨어) STEP 헤딩을 쓴다
+  store.onLine('HEAD,90.0', 40);
+  let snap = store.snapshot(50);
+  assert.equal(snap.liveHeading, 90);
+  assert.equal(snap.steps.length, 1); // 경로 점은 STEP만
+  store.onLine('HEAD,180.0', 60);
+  assert.equal(store.snapshot(70).liveHeading, 180);
+  assert.equal(store.snapshot(60 + STALE_MS + 1).liveHeading, null); // 오래되면 STEP 헤딩으로
+  store.resetSession();
+  assert.equal(store.snapshot(80).liveHeading, null);
+});

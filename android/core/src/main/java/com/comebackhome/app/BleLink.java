@@ -53,6 +53,8 @@ public final class BleLink {
     private static final long PERIOD_MS = 20;  // 50Hz IMU (펌웨어 걸음 감지 기준)
     private static final long RETRY_MS = 1000; // 재연결 간격 (제안)
     private static final int MAX_QUEUE = 32;
+    private static final int WANT_MTU = 185;          // 요청만 한다. 실제 값은 기기·펌웨어가 정한다
+    private static final long MTU_WAIT_MS = 1000;     // onMtuChanged가 안 오면 이만큼 기다린 뒤 그냥 진행
 
     /** 기기에서 온 한 줄. 메인 스레드에서 호출된다 */
     public interface LineListener {
@@ -72,6 +74,7 @@ public final class BleLink {
     private String fatal;          // 재연결해도 소용없는 실패 사유
     private String logError;
     private int sent, failed, lines, retries;
+    private boolean discovering; // 이 연결에서 discoverServices를 이미 불렀는지
 
     private LineListener listener;
     private Supplier<String> imuSource;
@@ -195,7 +198,15 @@ public final class BleLink {
                 }
                 if (gattStatus == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
                     status = "서비스 탐색 중";
-                    g.discoverServices();
+                    // 지연을 줄이려고 연결 간격을 짧게(HIGH), MTU를 크게 요청한다. 거절되거나 실패하면 지금처럼 진행
+                    ev("ble", "priority_high", g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH));
+                    discovering = false;
+                    if (g.requestMtu(WANT_MTU)) {
+                        main.postDelayed(() -> discover(g), MTU_WAIT_MS); // onMtuChanged가 안 오는 기기 대비
+                    } else {
+                        ev("ble", "mtu_request_failed");
+                        discover(g);
+                    }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED || gattStatus != BluetoothGatt.GATT_SUCCESS) {
                     main.removeCallbacks(sendLoop);
                     rx = null;
@@ -214,6 +225,14 @@ public final class BleLink {
                         closeLog();
                     }
                 }
+            });
+        }
+
+        @Override
+        public void onMtuChanged(BluetoothGatt g, int mtu, int gattStatus) {
+            main.post(() -> {
+                ev("ble", "mtu", mtu, gattStatus);
+                discover(g); // MTU 교환이 끝난 뒤 서비스 탐색 (GATT 작업은 한 번에 하나)
             });
         }
 
@@ -263,6 +282,13 @@ public final class BleLink {
             main.post(() -> onChunk(copy));
         }
     };
+
+    /** 이 연결에서 한 번만 서비스 탐색을 시작한다 (MTU 응답과 대기 시간 중 먼저 오는 쪽) */
+    private void discover(BluetoothGatt g) {
+        if (g != gatt || discovering) return;
+        discovering = true;
+        g.discoverServices();
+    }
 
     /** TX Notify를 켠다. 못 켜면 수신 없이 송신만 시작한다 */
     private void subscribeTx(BluetoothGatt g) {

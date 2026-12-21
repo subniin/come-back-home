@@ -173,6 +173,13 @@ export function createSimulator(onLine) {
     onLine(line, performance.now());
   }
 
+  let lastHeadAt = 0;
+  function emitHead() {
+    lastHeadAt = tMs;
+    const rep = calHead ? (((heading + calHead) % 360) + 360) % 360 : heading;
+    emit(`HEAD,${rep.toFixed(1)}`);
+  }
+
   function hex2(v) {
     return (v & 0xff).toString(16).toUpperCase().padStart(2, '0');
   }
@@ -269,6 +276,8 @@ export function createSimulator(onLine) {
     }
 
     if (mask === lastSentMask && nowPerf - lastHapAt >= 1000) hap(nowPerf);
+    // 펌웨어 HEAD 하트비트처럼 1초마다 지금 헤딩 (안 오면 대시보드 화살표가 2.5초 뒤 STEP 헤딩으로 돌아감)
+    if (tMs - lastHeadAt >= 1000) emitHead();
     timer = setTimeout(tickOnce, 50);
   }
 
@@ -290,6 +299,7 @@ export function createSimulator(onLine) {
       if (running) return;
       running = true;
       tMs = 0;
+      lastHeadAt = -1000; // 시작하자마자 HEAD 한 번
       mask = 0;
       weakMask = 0;
       lastSentWeak = 0;
@@ -422,6 +432,7 @@ export function createSimulator(onLine) {
           if (testId) testSteps++;
           emit(`STEP,${tMs},${x.toFixed(2)},${y.toFixed(2)},${rep.toFixed(1)}`);
         }
+        emitHead();
         if (phase === 'RETURNING') {
           retraceIdx = Math.min(retraceIdx + n, Math.max(0, retrace.length - 1));
           const dist = Math.hypot(x, y);
@@ -447,6 +458,17 @@ export function createSimulator(onLine) {
       const head = /^SIM\s+HEAD\s+(-?\d+(?:\.\d+)?)$/i.exec(c);
       if (head) {
         heading = Number(head[1]);
+        emitHead();
+        // 펌웨어와 같이 복귀 중이면 헤딩이 바뀌자마자 안내 방향을 다시 계산
+        if (phase === 'RETURNING') {
+          const d = guideTowardHome();
+          if (d !== dirMotor) {
+            dirMotor = d;
+            dirOnUntil = tMs + 250;
+            setDir(d, nowPerf);
+            emit(`GUIDE,dir=${d},wp=0,remain=${Math.hypot(x, y).toFixed(1)}m`);
+          }
+        }
         return;
       }
       // 보정·테스트 명령. 펌웨어와 같은 응답 줄을 만든다
