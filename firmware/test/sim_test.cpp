@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
+#include <vector>
 #include "controller.h"
 #include "geo.h"
 #include "pdr_selftest.h"
@@ -14,9 +16,22 @@ using namespace chh;
 static bool verbose = false;
 static int fails = 0;
 static uint8_t motors = 0;
+static std::vector<std::string> capturedHap;
+static std::vector<std::string> allCapturedHap;
+static bool captureHap = false;
 
 static void motorWrite(uint8_t i, bool on) { if (on) motors |= 1 << i; else motors &= ~(1 << i); }
+static uint8_t duties[8] = {0};
+static std::vector<std::string> capturedHapd;
+static std::vector<std::string> allLines;  // 세기 차등 테스트가 그대로 읽는 전체 로그
+static void dutyWrite(uint8_t i, uint8_t d) { duties[i] = d; }
 static void logFn(const char* s) {
+  if (strncmp(s, "HAPD,", 5) == 0) capturedHapd.emplace_back(s);
+  allLines.emplace_back(s);
+  if (captureHap && strncmp(s, "HAP,", 4) == 0) {
+    capturedHap.emplace_back(s);
+    allCapturedHap.emplace_back(s);
+  }
   if (verbose) printf("    | %s\n", s);
 }
 #define CHECK(cond, msg)                                         \
@@ -203,6 +218,312 @@ static void testCornerSnap() {
   CHECK(eOn <= 2.0f, "남는 오차는 마지막 구간(모퉁이 이후)에 쌓인 만큼뿐 (2m 이하)");
 }
 
+static bool parseHapLine(const std::string& line, uint32_t& outMs, uint8_t& outMask) {
+  if (line.size() > 17) return false;
+  if (line.rfind("HAP,", 0) != 0) return false;
+  size_t c2 = line.find(',', 4);
+  if (c2 == std::string::npos || c2 == 4) return false;
+  if (line.size() != c2 + 3) return false;
+  for (size_t i = 4; i < c2; i++) {
+    if (line[i] < '0' || line[i] > '9') return false;
+  }
+  auto isHex = [](char ch) {
+    return (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'F');
+  };
+  if (!isHex(line[c2 + 1]) || !isHex(line[c2 + 2])) return false;
+  outMs = (uint32_t)strtoul(line.c_str() + 4, nullptr, 10);
+  outMask = (uint8_t)strtoul(line.c_str() + c2 + 1, nullptr, 16);
+  return true;
+}
+
+static void testHapReport() {
+  printf("\n[9] HAP 출력 보고 (변화 시 1줄 + 1초 하트비트 + 형식<=17B)\n");
+  capturedHap.clear();
+  allCapturedHap.clear();
+  captureHap = true;
+
+  Controller c; c.begin(motorWrite, logFn);
+  T = 100;
+  c.tick(T);  // 초기 보고: 00. now=100이면 하트비트(1000ms)로는 아직 안 나간다.
+  CHECK(capturedHap.size() == 1 && capturedHap[0] == "HAP,100,00", "초기 tick에서 HAP,100,00 1줄 발송");
+
+  // 변화 없으면 1초 미만 구간에서 추가 발송 없음
+  for (uint32_t dt : {100u, 400u, 999u}) c.tick(T + dt);
+  CHECK(capturedHap.size() == 1, "마스크 변화 없고 1초 미만이면 추가 HAP 없음");
+
+  // 정확히 1000ms 경과 시 하트비트 1줄
+  T = 1100;
+  c.tick(T);
+  CHECK(capturedHap.size() == 2 && capturedHap[1] == "HAP,1100,00", "변화 없으면 1초 뒤 하트비트 1줄");
+
+  // DIR 2: ON 250ms / OFF 950ms
+  capturedHap.clear();
+  T = 2000;
+  c.onCommand("DIR 2", T);
+  c.tick(T + 10);   // 04로 변화 -> 1줄
+  c.tick(T + 100);  // 변화 없음 -> 0줄
+  c.tick(T + 200);  // 변화 없음 -> 0줄
+  c.tick(T + 270);  // OFF(00)로 변화 -> 1줄
+  CHECK(capturedHap.size() == 2 && capturedHap[0] == "HAP,2010,04" && capturedHap[1] == "HAP,2270,00",
+        "DIR 2: 켜짐(04) 1줄, 유지 중 무발송, 꺼짐(00) 1줄");
+  c.onCommand("OFF", T + 280);
+  c.tick(T + 280);
+
+  // NO_ROUTE: BLOCKED 후 전체(FF) 출력 보고
+  capturedHap.clear();
+  T = 5000;
+  c.onCommand("START", T);
+  walk(c, 0, 14, 0);
+  c.onCommand("RETURN", T);
+  c.onCommand("BLOCK", T);
+  bool sawBlocked = false, sawNoRoute = false;
+  for (int i = 0; i < 60; i++) {
+    T += 50;
+    c.tick(T);
+  }
+  for (const auto& line : capturedHap) {
+    uint32_t ms = 0; uint8_t mask = 0;
+    if (parseHapLine(line, ms, mask)) {
+      if (mask == 0x44) sawBlocked = true;
+      if (mask == 0xFF) sawNoRoute = true;
+    }
+  }
+  CHECK(sawBlocked && sawNoRoute, "BLOCK/NO_ROUTE에서 0x44(양옆) 및 0xFF(전체) HAP 보고");
+
+  // ARRIVED: 0~7 순차 회전 보고
+  capturedHap.clear();
+  c.onCommand("CANCEL", T);
+  c.onCommand("START", T);
+  walk(c, 0, 8, 0);
+  c.onCommand("RETURN", T);
+  float h = c.heading();
+  followGuidance(c, h, 200);
+  uint8_t arrivedSeen = 0;
+  capturedHap.clear();
+  for (int i = 0; i < 40; i++) {
+    T += 45;
+    c.tick(T);
+  }
+  for (const auto& line : capturedHap) {
+    uint32_t ms = 0; uint8_t mask = 0;
+    if (parseHapLine(line, ms, mask) && mask != 0 && (mask & (mask - 1)) == 0) {
+      arrivedSeen |= mask;
+    }
+  }
+  CHECK(c.phase() == Phase::ARRIVED && arrivedSeen == 0xFF, "ARRIVED에서 모터 0~7 순차 HAP 보고");
+
+  // 모든 캡처 줄 형식 및 길이(<=17B) 검증
+  bool allValid = !allCapturedHap.empty();
+  for (const auto& line : allCapturedHap) {
+    uint32_t ms = 0; uint8_t mask = 0;
+    if (!parseHapLine(line, ms, mask)) { allValid = false; break; }
+  }
+  CHECK(allValid, "모든 HAP 줄이 HAP,<ms>,<2자리 16진> 형식이고 17바이트 이하");
+
+  captureHap = false;
+  capturedHap.clear();
+  allCapturedHap.clear();
+}
+
+
+// ---------------------------------------------------------------------------
+//  방향 진동 세기 차등 (docs/haptic_gradient_design.md)
+// ---------------------------------------------------------------------------
+static uint8_t bitOf(int i) { return (uint8_t)(1u << (i & 7)); }
+static bool samePattern(const HapticPattern& a, const HapticPattern& b) {
+  if (a.n != b.n || a.repeat != b.repeat) return false;
+  for (int i = 0; i < a.n; i++) if (a.mask[i] != b.mask[i] || a.ms[i] != b.ms[i] || a.weak[i] != b.weak[i]) return false;
+  return true;
+}
+static bool lastLineIs(const char* prefix, std::string& out) {
+  for (int i = (int)allLines.size() - 1; i >= 0; i--) if (allLines[i].rfind(prefix, 0) == 0) { out = allLines[i]; return true; }
+  return false;
+}
+
+static void testGradientPattern() {
+  printf("\n[10] 세기 차등 패턴 (DIRECTION만 강 1 + 약 2, 나머지 신호는 그대로)\n");
+  bool ok = true;
+  for (int k = 0; k < 8; k++) {
+    HapticPattern g = makePattern(Signal::DIRECTION, k, true);
+    HapticPattern o = makePattern(Signal::DIRECTION, k, false);
+    uint8_t side = bitOf(k + 7) | bitOf(k + 1);
+    ok = ok && g.n == 2 && g.mask[0] == (bitOf(k) | side) && g.weak[0] == side && g.mask[1] == 0 && g.weak[1] == 0;
+    ok = ok && g.ms[0] == o.ms[0] && g.ms[1] == o.ms[1] && g.repeat && o.n == 2 && o.mask[0] == bitOf(k) && o.weak[0] == 0;
+  }
+  CHECK(ok, "DIR 0~7: 목표 강 + (k±1)%8 약, 타이밍은 ON/OFF와 같음 (0과 7은 서로 이웃)");
+  bool same = true;
+  for (Signal sg : {Signal::CONFIRM, Signal::BLOCKED, Signal::MODE_AUTO, Signal::ARRIVED, Signal::STOP, Signal::NO_ROUTE})
+    same = same && samePattern(makePattern(sg, 0, true), makePattern(sg, 0, false));
+  CHECK(same, "CONFIRM/BLOCKED/MODE_AUTO/ARRIVED/STOP/NO_ROUTE 패턴은 차등 모드와 무관하게 동일");
+}
+
+static void testGradientMode() {
+  printf("\n[11] 모드 전환, 듀티 출력, HAPD 보고, 옛 형식 호환\n");
+  capturedHap.clear(); capturedHapd.clear(); allLines.clear();
+  captureHap = true;
+  memset(duties, 0, sizeof(duties));
+  Controller c; c.begin(motorWrite, logFn, dutyWrite);
+  T = 1000;
+  c.tick(T);
+  CHECK(!c.belt().gradient(), "기본값은 기존 ON/OFF");
+
+  // 기본 ON/OFF: 듀티는 0/255뿐이고 HAPD는 없다
+  c.onCommand("DIR 2", T);
+  bool binary = true;
+  for (int dt = 10; dt < 400; dt += 10) {
+    c.tick(T + dt);
+    for (int i = 0; i < 8; i++) binary = binary && (duties[i] == 0 || duties[i] == 255);
+  }
+  CHECK(binary && capturedHapd.empty(), "ON/OFF 모드: 듀티 0/255뿐, HAPD 줄 없음");
+  c.onCommand("OFF", T + 400);
+  c.tick(T + 400);
+
+  // GRAD ON
+  T = 3000;
+  c.onCommand("GRAD ON", T);
+  std::string g;
+  CHECK(lastLineIs("GRAD,", g) && g == "GRAD,ON,weak=150", "GRAD ON 응답: GRAD,ON,weak=150");
+  capturedHap.clear(); capturedHapd.clear();
+  c.tick(T + 1);
+  CHECK(capturedHapd.size() == 1 && capturedHapd[0] == "HAPD,3001,0000000000000000", "GRAD ON 직후 HAP/HAPD 재보고 (모두 0)");
+  capturedHap.clear(); capturedHapd.clear();
+  T = 4000;
+  c.onCommand("DIR 0", T);
+  c.tick(T + 5);   // 시동 킥 구간
+  CHECK(duties[0] == 255 && duties[1] == 255 && duties[7] == 255, "약한 모터는 켜질 때 킥(255)으로 시작");
+  CHECK(capturedHap.size() == 1 && capturedHap[0] == "HAP,4005,83", "HAP 마스크: 7·0·1번 켜짐(83)");
+  CHECK(capturedHapd.size() == 1 && capturedHapd[0] == "HAPD,4005,FF96000000000096", "HAPD: 0번 FF, 1·7번 96(150), 킥은 보고하지 않음");
+  c.tick(T + 40);  // 킥 30ms 지남
+  CHECK(duties[0] == 255 && duties[1] == 150 && duties[7] == 150 && duties[2] == 0, "킥 뒤 약한 모터는 150, 목표는 255, 나머지 0");
+  CHECK(capturedHapd.size() == 1, "킥이 끝나도 보고는 늘지 않음 (HAPD는 지시값만)");
+  c.tick(T + 270);
+  CHECK(capturedHap.back() == "HAP,4270,00" && capturedHapd.back() == "HAPD,4270,0000000000000000", "펄스 끝: HAP/HAPD 모두 0");
+  bool allOff = true;
+  for (int i = 0; i < 8; i++) allOff = allOff && duties[i] == 0;
+  CHECK(allOff, "펄스 사이에 모든 듀티 0");
+
+  // 형식: HAPD 모든 줄 32B 이하, 16자리 대문자 16진
+  bool fmt = !capturedHapd.empty();
+  for (auto& l : capturedHapd) {
+    fmt = fmt && l.size() <= 32 && l.size() > 5 && l.rfind("HAPD,", 0) == 0;
+    size_t c2 = l.find(',', 5);
+    fmt = fmt && c2 != std::string::npos && l.size() - c2 - 1 == 16;
+    for (size_t i = c2 + 1; i < l.size(); i++) fmt = fmt && ((l[i] >= '0' && l[i] <= '9') || (l[i] >= 'A' && l[i] <= 'F'));
+  }
+  CHECK(fmt, "HAPD,<t_ms>,<16자리 16진> 형식, 32바이트 이하");
+  CHECK(strlen("HAPD,4294967295,FFFFFFFFFFFFFFFF") == 32, "최대 길이 32바이트(notify 3번)");
+  bool oldParse = true;  // 옛 HAP 파서 규칙(HAP, 로 시작)은 HAPD를 받지 않는다
+  for (auto& l : capturedHapd) { uint32_t ms = 0; uint8_t mk = 0; oldParse = oldParse && !parseHapLine(l, ms, mk); }
+  CHECK(oldParse, "옛 HAP 파서는 HAPD 줄을 HAP로 읽지 않음");
+
+  // 방향이 바뀌면(DIR 3) 새 목표로, 0↔7 순환
+  c.onCommand("DIR 7", T + 300);
+  c.tick(T + 300);
+  c.tick(T + 340);
+  CHECK(duties[7] == 255 && duties[6] == 150 && duties[0] == 150, "DIR 7: 6·0번이 양옆 (순환)");
+
+  // 진행 중인 펄스에서 GRAD OFF: 리듬 유지, 약한 모터가 꺼짐
+  c.onCommand("GRAD OFF", T + 350);
+  c.tick(T + 360);
+  CHECK(duties[7] == 255 && duties[6] == 0 && duties[0] == 0, "GRAD OFF: 같은 펄스에서 목표만 남음");
+  CHECK(lastLineIs("GRAD,", g) && g == "GRAD,OFF,weak=150", "GRAD OFF 응답");
+  size_t nHapd = capturedHapd.size();
+  c.tick(T + 700);
+  c.tick(T + 1700);
+  CHECK(capturedHapd.size() == nHapd, "차등이 꺼지면 HAPD가 더 나오지 않음");
+  CHECK(capturedHap.back().rfind("HAP,", 0) == 0 && capturedHap.back() != "HAP,4270,00", "GRAD OFF 뒤 HAP는 새 t_ms로 계속 나옴(옛 HAPD 무효화)");
+  c.onCommand("OFF", T + 1800);
+  c.tick(T + 1800);
+
+  // 약한 세기 조정과 오류
+  c.onCommand("GRAD ON", T + 2000);
+  c.onCommand("GRAD WEAK 100", T + 2000);
+  CHECK(lastLineIs("GRAD,", g) && g == "GRAD,ON,weak=100", "GRAD WEAK 100 응답");
+  c.onCommand("DIR 4", T + 2010);
+  c.tick(T + 2010);
+  c.tick(T + 2060);
+  CHECK(duties[3] == 100 && duties[5] == 100 && duties[4] == 255, "GRAD WEAK 100: 양옆 100");
+  c.onCommand("GRAD WEAK 300", T + 2070);
+  CHECK(lastLineIs("ERR,", g) && g == "ERR,GRAD ON|OFF|WEAK 0-255", "범위 밖 값은 ERR");
+  for (const char* bad : {"GRAD WEAK abc", "GRAD WEAK 150abc", "GRAD WEAK 12.9", "GRAD WEAK 1e2", "GRAD WEAK -0", "GRAD WEAK -1", "GRAD WEAK", "GRAD WEAK 256"}) {
+    allLines.clear();  // 이전 줄을 다시 읽지 않도록
+    c.onCommand(bad, T + 2070);
+    char msg[64];
+    snprintf(msg, sizeof(msg), "'%s'는 ERR이고 약한 세기는 그대로", bad);
+    CHECK(lastLineIs("ERR,", g) && g == "ERR,GRAD ON|OFF|WEAK 0-255" && c.belt().weakDuty() == 100, msg);
+  }
+  c.onCommand("GRAD WEAK 0", T + 2071);
+  CHECK(c.belt().weakDuty() == 0, "GRAD WEAK 0은 정상 값");
+  c.onCommand("GRAD WEAK 255", T + 2071);
+  CHECK(c.belt().weakDuty() == 255, "GRAD WEAK 255는 정상 값");
+  c.onCommand("GRAD WEAK 100", T + 2072);
+  c.onCommand("GRAD BAD", T + 2070);
+  CHECK(lastLineIs("ERR,", g) && c.belt().weakDuty() == 100, "알 수 없는 인자는 ERR, 값은 그대로");
+  c.onCommand("GRAD", T + 2080);
+  CHECK(lastLineIs("GRAD,", g) && g == "GRAD,ON,weak=100", "인자 없는 GRAD는 상태만 응답");
+  c.onCommand("STATUS", T + 2090);
+  CHECK(lastLineIs("STATUS,", g) && g.find(",grad=ON") != std::string::npos, "STATUS 줄 끝에 grad=ON");
+  c.onCommand("OFF", T + 2100);
+  c.tick(T + 2100);
+  c.tick(T + 2200);  // 하트비트 직후라 보고할 이유가 없는 상태
+  capturedHap.clear(); capturedHapd.clear();
+  c.onCommand("GRAD OFF", T + 2250);
+  c.tick(T + 2251);
+  CHECK(capturedHap.size() == 1 && capturedHap[0] == "HAP,6251,00", "GRAD OFF 직후 마스크가 같아도 HAP를 새 t_ms로 다시 보고");
+  capturedHap.clear();
+  c.onCommand("GRAD ON", T + 2300);
+  c.tick(T + 2301);
+  CHECK(capturedHap.size() == 1 && capturedHapd.size() == 1 && capturedHapd[0] == "HAPD,6301,0000000000000000", "GRAD ON 직후도 HAP와 HAPD를 같은 t_ms로 보고");
+  captureHap = false;
+}
+
+static void testGradientSignals() {
+  printf("\n[12] 차등 모드에서도 상황 신호는 그대로, 복귀 안내는 강 1 + 약 2\n");
+  allLines.clear(); capturedHapd.clear();
+  memset(duties, 0, sizeof(duties));
+  Controller c; c.begin(motorWrite, logFn, dutyWrite);
+  T = 100000;
+  c.onCommand("GRAD ON", T);
+  c.onCommand("START", T);
+  bool confirmFull = false;
+  for (int i = 0; i < 6; i++) { T += 10; c.tick(T); if (duties[0] == 255) confirmFull = true; }
+  CHECK(confirmFull && duties[1] == 0 && duties[7] == 0, "CONFIRM: 정면만 완전 켜짐(양옆 없음)");
+  walk(c, 0, 14, 0);
+  c.onCommand("RETURN", T);
+  T += 5; c.tick(T);
+  T += 60; c.tick(T);
+  uint8_t d = c.guideDir();
+  int strong = 0, weak = 0;
+  for (int i = 0; i < 8; i++) { if (duties[i] == 255) strong++; if (duties[i] == 150) weak++; }
+  CHECK(d < 8 && strong == 1 && weak == 2 && duties[d] == 255 && duties[(d + 1) & 7] == 150 && duties[(d + 7) & 7] == 150,
+        "복귀 안내: 가야 할 방향 강, 양옆 약");
+  c.onCommand("BLOCK", T);
+  uint8_t sawBlocked = 0, sawAll = 0;
+  for (int i = 0; i < 80; i++) {
+    T += 50; c.tick(T);
+    int full = 0, part = 0;
+    for (int m = 0; m < 8; m++) { if (duties[m] == 255) full++; else if (duties[m] > 0) part++; }
+    if (full == 2 && duties[2] == 255 && duties[6] == 255) sawBlocked = 1;
+    if (full == 8) sawAll = 1;
+    if (part) sawBlocked = 0, sawAll = 0;
+  }
+  CHECK(sawBlocked && sawAll, "BLOCKED(2+6)와 NO_ROUTE(전체)는 약한 세기 없이 완전 켜짐");
+  std::string last;
+  bool fullLine = false;
+  for (auto& l : capturedHapd) if (l.size() > 11 && l.find("FFFFFFFFFFFFFFFF") != std::string::npos) fullLine = true;
+  CHECK(fullLine, "NO_ROUTE 전체 켜짐은 HAPD에도 FF 16개로 보고");
+
+  // 듀티 출력이 없는 보드(옛 begin)에서 GRAD ON: 약한 모터도 켜짐으로만 나간다(문서화된 동작)
+  allLines.clear();
+  motors = 0;
+  Controller o; o.begin(motorWrite, logFn);
+  T += 1000;
+  o.onCommand("GRAD ON", T);
+  o.onCommand("DIR 1", T);
+  o.tick(T + 5);
+  CHECK(motors == 0x07, "듀티 함수 없이 GRAD ON이면 양옆도 켜짐(on/off만)");
+}
+
 static void testSelfTest() {
   printf("\n[8] SELFTEST 명령 (내장 PDR 백트래킹 시나리오 4개)\n");
   CHECK(runPdrSelfTest(logFn, 0) == 0, "4개 시나리오 모두 PASS");
@@ -219,6 +540,10 @@ int main(int argc, char** argv) {
   testMotorCommands();
   testCornerSnap();
   testSelfTest();
+  testHapReport();
+  testGradientPattern();
+  testGradientMode();
+  testGradientSignals();
   printf("\n==== %s (%d failures) ====\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails ? 1 : 0;
 }

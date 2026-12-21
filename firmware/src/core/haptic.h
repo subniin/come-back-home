@@ -1,5 +1,6 @@
 // 허리 8채널 햅틱 신호 체계
-//  - 세기(PWM)는 쓰지 않고 "어느 모터 / 몇 번 / 어떤 리듬"으로만 구분 (멘토링 확정사항)
+//  - 기본은 세기(PWM)를 쓰지 않고 "어느 모터 / 몇 번 / 어떤 리듬"으로만 구분 (멘토링 확정사항)
+//  - 예외: 차등 모드(GRAD ON, 기본 꺼짐)의 DIRECTION만 목표 최대 + 양옆(±45°) 약한 세기(PWM). 다른 신호는 그대로
 //  - 하드웨어와 분리: 모터 ON/OFF 함수만 넘겨주면 어떤 드라이버든 사용 가능
 //  - 신호 정의는 docs/HAPTIC_SPEC.md 참고 (다른 팀 재사용용)
 #pragma once
@@ -20,22 +21,32 @@ enum class Signal : uint8_t {
 const char* signalName(Signal s);
 
 typedef void (*MotorWriteFn)(uint8_t motorIndex, bool on);
+// 듀티(0~255) 출력. 주면 MotorWriteFn 대신 이것을 쓴다. 0=완전 꺼짐, 255=완전 켜짐, 그 사이=PWM
+typedef void (*DutyWriteFn)(uint8_t motorIndex, uint8_t duty);
 
 struct HapticPattern {
   static constexpr int MAX_STEPS = 20;
   uint8_t  mask[MAX_STEPS];  // bit i = 모터 i ON
+  uint8_t  weak[MAX_STEPS] = {0};  // mask 중 약한 세기로 낼 모터 (차등 모드의 DIRECTION만 씀)
   uint16_t ms[MAX_STEPS];
   uint8_t  n = 0;
   bool     repeat = false;
-  void add(uint8_t m, uint16_t t) {
-    if (n < MAX_STEPS) { mask[n] = m; ms[n] = t; n++; }
+  void add(uint8_t m, uint16_t t, uint8_t w = 0) {
+    if (n < MAX_STEPS) { mask[n] = m; weak[n] = w & m; ms[n] = t; n++; }
   }
 };
-HapticPattern makePattern(Signal s, uint8_t dir = 0);
+// gradient: DIRECTION만 목표 모터 강하게 + 양옆(±1) 약하게. 다른 신호에는 영향 없음
+HapticPattern makePattern(Signal s, uint8_t dir = 0, bool gradient = false);
 
 class HapticBelt {
  public:
-  void begin(MotorWriteFn fn);
+  void begin(MotorWriteFn fn, DutyWriteFn dfn = nullptr);
+  // 세기 차등 모드 (기본 꺼짐). 켜면 DIRECTION이 강 1 + 약 2로 나온다. dfn이 없으면 약한 모터도 완전 켜짐.
+  void setGradient(bool on);
+  bool gradient() const { return gradient_; }
+  void setWeakDuty(uint8_t d) { weakDuty_ = d; }
+  uint8_t weakDuty() const { return weakDuty_; }
+  uint8_t duty(int i) const { return rep_[i & 7]; }  // 보고용 듀티 (시동 킥 제외)
   // 배경(반복) 신호: 방향 안내, STOP, NO_ROUTE. NONE이면 끔. 같은 신호면 리듬 유지.
   void setBackground(Signal s, uint8_t dir = 0);
   // 1회성 신호: 재생 중엔 배경을 잠시 멈추고, 끝나면 배경을 처음부터 재개
@@ -56,9 +67,15 @@ class HapticBelt {
     bool active = false, started = false;
   };
   bool step(Player& pl, uint32_t now);  // false면 재생 끝
-  void apply(uint8_t mask);
+  void apply(uint8_t mask, uint8_t weak, uint32_t now);
 
   MotorWriteFn write_ = nullptr;
+  DutyWriteFn  dwrite_ = nullptr;
+  bool    gradient_ = false;
+  uint8_t weakDuty_ = 150;
+  uint8_t duty_[8] = {0};        // 실제로 핀에 낸 듀티 (킥 포함)
+  uint8_t rep_[8] = {0};         // 보고용 듀티 (킥 제외)
+  uint32_t kickUntil_[8] = {0};
   Player  fg_, bg_;
   Signal  bgSig_ = Signal::NONE;
   uint8_t bgDir_ = 0;

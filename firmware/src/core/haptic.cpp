@@ -19,12 +19,17 @@ const char* signalName(Signal s) {
 
 static inline uint8_t bit(int i) { return (uint8_t)(1u << (i & 7)); }
 
-HapticPattern makePattern(Signal s, uint8_t dir) {
+HapticPattern makePattern(Signal s, uint8_t dir, bool gradient) {
   HapticPattern p;
   const uint8_t ALL = 0xFF;
   switch (s) {
     case Signal::DIRECTION:
-      p.add(bit(dir), cfg::DIR_PULSE_MS);
+      if (gradient) {
+        uint8_t side = bit(dir + 7) | bit(dir + 1);  // bit()가 &7 해서 0↔7 순환
+        p.add(bit(dir) | side, cfg::DIR_PULSE_MS, side);
+      } else {
+        p.add(bit(dir), cfg::DIR_PULSE_MS);
+      }
       p.add(0, cfg::DIR_PERIOD_MS - cfg::DIR_PULSE_MS);
       p.repeat = true;
       break;
@@ -61,10 +66,21 @@ HapticPattern makePattern(Signal s, uint8_t dir) {
   return p;
 }
 
-void HapticBelt::begin(MotorWriteFn fn) {
+void HapticBelt::begin(MotorWriteFn fn, DutyWriteFn dfn) {
   write_ = fn;
+  dwrite_ = dfn;
+  gradient_ = cfg::GRAD_DEFAULT_ON;
+  weakDuty_ = cfg::GRAD_WEAK_DUTY;
   out_ = 0xFF;  // 강제로 전부 OFF 쓰기
-  apply(0);
+  for (int i = 0; i < 8; i++) duty_[i] = 0xFF;
+  apply(0, 0, 0);
+}
+
+void HapticBelt::setGradient(bool on) {
+  gradient_ = on;
+  if (bgSig_ == Signal::DIRECTION && bg_.active) {
+    bg_.p = makePattern(Signal::DIRECTION, bgDir_, gradient_);  // 단계 수가 같아 리듬(i, t0)은 유지
+  }
 }
 
 void HapticBelt::setBackground(Signal s, uint8_t dir) {
@@ -76,7 +92,7 @@ void HapticBelt::setBackground(Signal s, uint8_t dir) {
   if (s == Signal::NONE) {
     bg_.active = false;
   } else {
-    bg_.p = makePattern(s, dir);
+    bg_.p = makePattern(s, dir, gradient_);
     bg_.active = true;
     bg_.started = false;  // 방향 바뀌면 즉시 새 방향으로 진동
   }
@@ -84,7 +100,7 @@ void HapticBelt::setBackground(Signal s, uint8_t dir) {
 
 void HapticBelt::playOnce(Signal s, uint8_t dir) {
   if (s == Signal::NONE) return;
-  fg_.p = makePattern(s, dir);
+  fg_.p = makePattern(s, dir, gradient_);
   fg_.p.repeat = false;
   fg_.active = true;
   fg_.started = false;
@@ -95,7 +111,7 @@ void HapticBelt::allOff() {
   fg_.active = false;
   bg_.active = false;
   bgSig_ = Signal::NONE;
-  apply(0);
+  apply(0, 0, 0);
 }
 
 bool HapticBelt::step(Player& pl, uint32_t now) {
@@ -109,7 +125,7 @@ bool HapticBelt::step(Player& pl, uint32_t now) {
       pl.i = 0;
     }
   }
-  apply(pl.p.mask[pl.i]);
+  apply(pl.p.mask[pl.i], pl.p.weak[pl.i], now);
   return true;
 }
 
@@ -120,19 +136,31 @@ void HapticBelt::tick(uint32_t now) {
     bg_.started = false;
   }
   if (bg_.active) {
-    if (!step(bg_, now)) { bg_.active = false; apply(0); }
+    if (!step(bg_, now)) { bg_.active = false; apply(0, 0, now); }
   } else {
-    apply(0);
+    apply(0, 0, now);
   }
 }
 
-void HapticBelt::apply(uint8_t mask) {
-  if (mask == out_ || !write_) { out_ = mask; return; }
+void HapticBelt::apply(uint8_t mask, uint8_t weak, uint32_t now) {
+  uint8_t outMask = 0;
   for (int i = 0; i < cfg::MOTOR_COUNT; i++) {
-    bool was = out_ & bit(i), now = mask & bit(i);
-    if (was != now) write_((uint8_t)i, now);
+    uint8_t want = !(mask & bit(i)) ? 0 : (weak & bit(i)) ? weakDuty_ : 255;
+    rep_[i] = want;
+    if (want) outMask |= bit(i);
+    if (!dwrite_) {  // 듀티 출력이 없으면 켜짐/꺼짐만 쓴다 (기존 동작)
+      bool was = out_ & bit(i);
+      if (write_ && was != (want > 0)) write_((uint8_t)i, want > 0);
+      continue;
+    }
+    uint8_t eff = want;
+    if (want > 0 && want < 255 && cfg::GRAD_KICK_MS) {  // 약한 모터는 꺼진 상태에서 켤 때 잠깐 세게
+      if (duty_[i] == 0) kickUntil_[i] = now + cfg::GRAD_KICK_MS;
+      if ((int32_t)(kickUntil_[i] - now) > 0 && cfg::GRAD_KICK_DUTY > want) eff = cfg::GRAD_KICK_DUTY;
+    }
+    if (eff != duty_[i]) { dwrite_((uint8_t)i, eff); duty_[i] = eff; }
   }
-  out_ = mask;
+  out_ = outMask;
 }
 
 }  // namespace chh
