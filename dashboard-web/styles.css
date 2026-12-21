@@ -295,3 +295,16 @@ html.present .now-title { font-size: 2.6rem; min-height: 3rem; }
   .btn { transition: none; }
   .btn:active:not(:disabled) { transform: none; }
 }
+
+/* 보정 패널 */
+.cal input[type="text"], .cal select { min-height: 2.25rem; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: 8px; padding: 0 0.5rem; font: inherit; }
+.cal label { display: inline-flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; font-size: 0.9375rem; }
+.cal-result { display: grid; grid-template-columns: max-content 1fr; gap: 0.15rem 0.9rem; margin-bottom: 0.5rem; font-size: 0.9375rem; }
+.cal-result dt { color: var(--muted); }
+.cal-result dd { color: var(--text); font-variant-numeric: tabular-nums; }
+.cal-notes { margin: 0 0 0.5rem 1.1rem; font-size: 0.875rem; color: #f2c14e; }
+.cal-rec { font-size: 1.0625rem; font-variant-numeric: tabular-nums; }
+.cal-rec.ready { color: var(--text); }
+.cal-history { list-style: none; display: grid; gap: 0.3rem; margin-bottom: 0.5rem; font-size: 0.875rem; }
+.cal-history li { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.cal-json { width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font: 0.75rem/1.4 ui-monospace, Consolas, monospace; }
