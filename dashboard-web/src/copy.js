@@ -15,13 +15,18 @@ export function describeNow(snap) {
   if (snap.mode === 'live' && !snap.connected) {
     return {
       title: '연결 안 됨',
-      sub: snap.hadConnected ? '화면 연결만 끊겼습니다. 벨트 상태는 알 수 없어요' : '벨트 연결을 누르거나 시뮬레이션을 시작하세요',
+      sub: snap.hadConnected ? '화면 연결만 끊겼어요. 벨트 상태는 알 수 없어요' : '벨트 연결이나 시뮬레이션을 누르세요',
     };
   }
   if (snap.noHap) return { title: '모터 보고 없음', sub: '구 펌웨어라 켜짐을 표시하지 않아요' };
+  if (snap.hapdMissing) return { title: '세기 보고가 끊겼어요', sub: '약한 진동을 구분할 수 없어 켜짐을 표시하지 않아요' };
   if (snap.stale) return { title: '보고가 멈췄어요', sub: `마지막 보고 ${freshness(snap)}` };
 
-  const lit = snap.motors.filter((m) => m.on).map((m) => m.id);
+  // 세기 차등 모드에서는 강한 모터만 센다. 양옆의 약한 모터가 "모터 3개 진동"으로 읽히지 않게 한다.
+  const on = snap.motors.filter((m) => m.on);
+  const strong = on.filter((m) => m.grade !== 'weak');
+  const lit = (strong.length ? strong : on).map((m) => m.id);
+  const sides = strong.length ? on.length - strong.length : 0;
   const n = lit.length;
   const phase = snap.phase;
   if (n === 8) {
@@ -32,7 +37,7 @@ export function describeNow(snap) {
     const k = lit[0];
     if (phase === 'ARRIVED') return { title: '도착했어요', sub: `도착 신호 · 모터 ${k}번 차례` };
     if (k === 0 && phase !== 'RETURNING') return { title: '명령을 받았어요', sub: '확인 신호 · 정면 모터' };
-    return { title: `${DIR_GO[k]} 가세요`, sub: `방향 안내 · 모터 ${k}번` };
+    return { title: `${DIR_GO[k]} 가세요`, sub: `방향 안내 · 모터 ${k}번${sides ? ' · 양옆 약하게' : ''}` };
   }
   if (n > 1) return { title: `모터 ${n}개 진동`, sub: `${lit.join('·')}번` };
 

@@ -3,6 +3,7 @@
 const GUIDE_RE = /^GUIDE,dir=(\d+),wp=(-?\d+),remain=(-?\d+(?:\.\d+)?)m.*$/s;
 const PHASE_RE = /^PHASE,([^\s,]+).*$/s;
 const HAP_RE = /^HAP,(\d+),([0-9A-Fa-f]{2})$/;
+const HAPD_RE = /^HAPD,(\d+),([0-9A-Fa-f]{16})$/;
 
 export function parseStep(line) {
   if (line == null) return null;
@@ -59,6 +60,20 @@ export function parseHap(line) {
   const mask = Number.parseInt(m[2], 16);
   if (!Number.isFinite(tMs) || !Number.isFinite(mask)) return null;
   return { tMs, mask, hex: m[2].toUpperCase() };
+}
+
+/** 세기 보고(차등 모드에서만 나옴). duties[i] = 모터 i가 낸 듀티(0~255). 시동 킥은 들어 있지 않다. */
+export function parseHapd(line) {
+  if (line == null) return null;
+  const s = String(line).trim();
+  if (s.length > 32) return null;
+  const m = HAPD_RE.exec(s);
+  if (!m) return null;
+  const tMs = Number(m[1]);
+  if (!Number.isFinite(tMs)) return null;
+  const duties = [];
+  for (let i = 0; i < 8; i++) duties.push(Number.parseInt(m[2].slice(i * 2, i * 2 + 2), 16));
+  return { tMs, duties };
 }
 
 export function imuLine(accG, headDeg) {

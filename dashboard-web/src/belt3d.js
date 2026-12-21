@@ -2,238 +2,234 @@ import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../vendor/GLTFLoader.js';
 import { AFTERGLOW_MS } from './store.js';
 
-/** 3D 벨트: assets/belt.glb(model/build_belt.py가 만든다)를 읽고 HAP 상태만 입힌다. */
-export const STAGE_NAMES = ['앞', '오른앞', '오른쪽', '오른뒤', '뒤', '왼뒤', '왼쪽', '왼앞'];
-export const DEFAULT_PITCH = 50;
-const MIN_PITCH = 34;
-const MAX_PITCH = 82;
-const WAVE_Y = 0.2;
-const WAVE_PERIOD = 300;
-const WAVE_COUNT = 3;
-const LABEL_GAP = 6;
-const FIT_MARGIN = 6;
+/**
+ * 3D 벨트. assets/belt.glb(model/build_d.py가 만든다)를 읽고 HAP 상태만 입힌다.
+ * 단위는 미터. 앞 = -Z, 오른쪽 = +X. 기본 시점은 몸 뒤쪽 위(화면 위쪽이 몸의 앞).
+ */
+export const STAGE_NAMES = ['앞', '오른쪽 앞', '오른쪽', '오른쪽 뒤', '뒤', '왼쪽 뒤', '왼쪽', '왼쪽 앞'];
+export const DEFAULT_PITCH = 40;
+const MIN_PITCH = 14;
+const MAX_PITCH = 80;
+const FIT_MARGIN = 10;
 
-const ON_RED = new THREE.Color(0xff2d20);
-const HOUSE_ON = new THREE.Color(0x4a0d08);
-const HOUSE_RED = new THREE.Color(0xff4a3d);
-const LENS_OFF = new THREE.Color(0x1b2027);
-const STALE_TINT = new THREE.Color(0x5c636c);
+const RED = new THREE.Color(0xff2a17);
+const HOT = new THREE.Color(0xffe3d6);
+const STALE = new THREE.Color(0x4a4d52);
+// 약한 모터: 채도를 낮춘 어두운 적갈색. 밝은 빨강·발광·빛무리는 목표(강한) 모터만 쓴다
+const WEAK = new THREE.Color(0x6a3c3e);
 const PENDING = 0xf2b53a;
 const TIMEOUT = 0xff8a2b;
-
+const asset = (p) => new URL(`../${p}`, import.meta.url).href;
 const reduceMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function glowTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d');
-  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-  grad.addColorStop(0, 'rgba(255,90,70,0.85)');
-  grad.addColorStop(0.35, 'rgba(255,50,35,0.28)');
-  grad.addColorStop(1, 'rgba(255,40,30,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 128, 128);
-  return new THREE.CanvasTexture(c);
+/* 멀어질수록 흐려지는 그림자. 접촉면은 또렷하고 먼 곳은 부드럽다(시안 D와 같은 계산). */
+const PCSS = `
+float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}
+vec2 vogel(int i,float n,float r){float a=float(i)*2.39996323+r;return sqrt((float(i)+.5)/n)*vec2(cos(a),sin(a));}
+float pcss(sampler2D m,vec3 c,float size){
+  float r=ign(gl_FragCoord.xy)*6.2831853,b=0.,n=0.;
+  for(int i=0;i<14;i++){float d=unpackRGBAToDepth(texture2DLodEXT(m,c.xy+vogel(i,14.,r)*size*.05,0.));if(d<c.z){b+=d;n+=1.;}}
+  if(n<1.)return 1.;
+  float w=clamp((c.z-b/n)*size,.0006,.06),s=0.;
+  for(int i=0;i<28;i++)s+=step(c.z,unpackRGBAToDepth(texture2DLodEXT(m,c.xy+vogel(i,28.,r)*w,0.)));
+  return s/28.;
+}
+`;
+if (!THREE.ShaderChunk.shadowmap_pars_fragment.includes('float pcss(')) {
+  THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment
+    .replace('float getShadow(', PCSS + 'float getShadow(')
+    .replace('#if defined( SHADOWMAP_TYPE_PCF )', '#if defined( SHADOWMAP_TYPE_PCF )\nshadow = pcss( shadowMap, shadowCoord.xyz, shadowRadius );\n#elif defined( NEVER_ )');
 }
 
-/** 반사가 있는 재질이 어두운 배경에서도 윤곽을 갖도록 만드는 작업실 환경. 외부 파일 없음. */
-function makeEnvironment(renderer) {
-  const env = new THREE.Scene();
-  const geo = new THREE.SphereGeometry(20, 32, 16);
-  const colors = [];
-  const pos = geo.attributes.position;
-  const top = new THREE.Color(0x9fb0c4);
-  const mid = new THREE.Color(0x39444f);
-  const bot = new THREE.Color(0x10151b);
-  for (let i = 0; i < pos.count; i++) {
-    const t = pos.getY(i) / 20;
-    const c = t > 0 ? mid.clone().lerp(top, t) : mid.clone().lerp(bot, -t);
-    colors.push(c.r, c.g, c.b);
-  }
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  env.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
-  const panel = (x, y, z, w, h, s) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(s, s, s * 1.04), side: THREE.DoubleSide }));
+/** 재질 이름 -> 어두운 화면용 색과 성질. 띠는 중간 회색 니트라 짙은 바탕에서 윤곽이 산다. */
+const LOOK = {
+  band: { c: 0xa3a6aa, t: 'knit', rep: 2, ns: 0.9, roughness: 0.95, sheen: 0.6, sheenRoughness: 0.6, sheenColor: 0xb8bcc2 },
+  edge: { c: 0x84888d, t: 'twill', rep: 3, roughness: 0.9 },
+  thread: { c: 0xc9ccd0, roughness: 0.8 },
+  pod: { c: 0x383c43, roughness: 0.38, clearcoat: 0.4, clearcoatRoughness: 0.35 },
+  puck: { c: 0x3a3e44, roughness: 0.6 },
+  led: { c: 0x0e1012, roughness: 0.2 },
+  ring: { c: 0xc4c8cd, metalness: 1, roughness: 0.3 },
+  box: { c: 0x383c43, roughness: 0.42, clearcoat: 0.3, clearcoatRoughness: 0.4 },
+  button: { c: 0x9ea3a9, roughness: 0.5 },
+  steel: { c: 0xcfd3d8, metalness: 1, roughness: 0.28 },
+  dark: { c: 0x141619 },
+};
+
+function studio(renderer) {
+  const s = new THREE.Scene();
+  const g = new THREE.SphereGeometry(20, 32, 24);
+  const p = g.attributes.position;
+  const col = [];
+  const sky = new THREE.Color(0x6d7278), ground = new THREE.Color(0x15171a), c = new THREE.Color();
+  for (let i = 0; i < p.count; i++) { c.copy(ground).lerp(sky, THREE.MathUtils.smoothstep(p.getY(i) / 20, -0.35, 0.5)); col.push(c.r, c.g, c.b); }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  s.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  for (const [x, y, z, w, h, k] of [[-6, 9, 4, 9, 6, 5], [8, 6, 2, 5, 8, 2.2], [0, 5, -11, 14, 2.5, 2.4], [0, 4, 12, 12, 2, 1.4]]) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(k, k, k), side: THREE.DoubleSide }));
     m.position.set(x, y, z);
     m.lookAt(0, 0, 0);
-    env.add(m);
-  };
-  panel(-8, 11, 9, 9, 6, 7);
-  panel(9, 7, -8, 8, 5, 5);
-  panel(0, 4, 13, 12, 2.2, 2.5);
+    s.add(m);
+  }
   const pm = new THREE.PMREMGenerator(renderer);
-  const tex = pm.fromScene(env, 0.03).texture;
+  const t = pm.fromScene(s, 0.02).texture;
   pm.dispose();
-  return tex;
+  return t;
 }
 
-export function createBelt3d(canvas, labelLayer, { onLoad, onError } = {}) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'default' });
-  renderer.setClearColor(0x0a0e13, 1);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.15;
+export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7fb0ff } = {}) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+  renderer.setClearColor(0, 0);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  renderer.toneMappingExposure = 1;
   const scene = new THREE.Scene();
-  scene.environment = makeEnvironment(renderer);
-  scene.environmentIntensity = 1.25;
-  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 60);
+  scene.environment = studio(renderer);
+  scene.environmentIntensity = 1.15;
+  const camera = new THREE.PerspectiveCamera(18, 1, 0.05, 20);
 
-  scene.add(new THREE.HemisphereLight(0xdde6f0, 0x2a3038, 1.2));
-  const key = new THREE.DirectionalLight(0xfff4e6, 2.8);
-  key.position.set(-3, 6, 4);
-  scene.add(key);
-  const rim = new THREE.DirectionalLight(0xb9cdea, 1.5);
-  rim.position.set(3, 3, -5);
+  // 열쇠 조명: 왼쪽 위 뒤에서. 그림자는 짧고 부드럽다
+  const sun = new THREE.DirectionalLight(0xffffff, 2.6);
+  sun.position.set(-0.35, 1.5, 0.35);
+  sun.castShadow = true;
+  const sc = sun.shadow.camera;
+  sc.left = sc.bottom = -0.34; sc.right = sc.top = 0.34; sc.near = 0.8; sc.far = 2.4;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.bias = -0.0006;
+  sun.shadow.normalBias = 0.0004;
+  sun.shadow.radius = 0.14;
+  scene.add(sun, sun.target);
+  // 가장자리 빛: 짙은 바탕에서 띠 윗단이 묻히지 않게
+  const rim = new THREE.DirectionalLight(0xc9d6ea, 0.9);
+  rim.position.set(0.4, 0.5, -1.2);
   scene.add(rim);
-  // 카메라 쪽에서 비추는 보조광: 돌려 보아도 가까운 면이 어둡게 가라앉지 않는다
-  const fill = new THREE.DirectionalLight(0xe6eef8, 1.4);
-  scene.add(fill, fill.target);
 
-  // 바닥: 벨트가 허공에 뜬 것처럼 보이지 않게 하는 옅은 원판
-  const floorTex = (() => {
-    const c = document.createElement('canvas');
-    c.width = c.height = 256;
-    const g = c.getContext('2d');
-    const grad = g.createRadialGradient(128, 128, 20, 128, 128, 128);
-    grad.addColorStop(0, 'rgba(120,140,165,0.17)');
-    grad.addColorStop(0.7, 'rgba(120,140,165,0.06)');
-    grad.addColorStop(1, 'rgba(120,140,165,0)');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 256, 256);
-    return new THREE.CanvasTexture(c);
-  })();
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 4.6), new THREE.MeshBasicMaterial({ map: floorTex, transparent: true, depthWrite: false }));
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = -0.3;
+  const flat = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  const floor = new THREE.Mesh(flat, new THREE.ShadowMaterial({ opacity: 0.5 }));
+  floor.scale.set(6, 1, 6);
+  floor.receiveShadow = true;
+  floor.position.y = -0.0004;
   scene.add(floor);
+  const aoTex = new THREE.TextureLoader().load(asset('tex/shadow.png'));
+  const ao = new THREE.Mesh(flat, new THREE.MeshBasicMaterial({ map: aoTex, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }));
+  ao.scale.set(1.2, 1, 1.2);
+  scene.add(ao);
 
-  const motors = [];
-  for (let k = 0; k < 8; k++) motors.push({ k, node: null, house: null, lens: null, center: new THREE.Vector3(), out: new THREE.Vector3(0, 0, -1) });
-  const waveGeo = new THREE.RingGeometry(0.93, 1, 72);
-  waveGeo.rotateX(-Math.PI / 2);
-  const markGeo = new THREE.RingGeometry(0.2, 0.235, 48);
-  markGeo.rotateX(-Math.PI / 2);
-  const glowTex = glowTexture();
-  const fx = motors.map(() => {
-    const rings = [];
-    for (let j = 0; j < WAVE_COUNT; j++) {
-      const m = new THREE.Mesh(waveGeo, new THREE.MeshBasicMaterial({ color: 0xff3b2e, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-      m.visible = false;
-      m.renderOrder = 5;
-      scene.add(m);
-      rings.push(m);
-    }
-    const mark = new THREE.Mesh(markGeo, new THREE.MeshBasicMaterial({ color: PENDING, transparent: true, depthWrite: false }));
-    mark.visible = false;
-    mark.renderOrder = 4;
-    scene.add(mark);
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-    glow.visible = false;
-    glow.renderOrder = 6;
-    scene.add(glow);
-    return { rings, mark, glow };
+  // 고리 가운데 안내 화살표: GUIDE 방향(강조색). 빨강이 아니고 HAP와도 무관하다
+  const arrow = new THREE.Group();
+  const am = new THREE.MeshBasicMaterial({ color: accent, toneMapped: false });
+  const stroke = (x0, y0, x1, y1, w = 0.0052) => {
+    const l = Math.hypot(x1 - x0, y1 - y0);
+    const s = new THREE.Shape();
+    s.absarc(l, 0, w, -Math.PI / 2, Math.PI / 2).absarc(0, 0, w, Math.PI / 2, Math.PI * 1.5);
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(s, 24), am);
+    m.rotation.z = Math.atan2(y1 - y0, x1 - x0);
+    m.position.set(x0, y0, 0);
+    arrow.add(m);
+  };
+  stroke(0, -0.056, 0, 0.056); stroke(-0.031, 0.025, 0, 0.056); stroke(0.031, 0.025, 0, 0.056);
+  arrow.position.y = 0.0006;
+  arrow.visible = false;
+  scene.add(arrow);
+
+  const markGeo = new THREE.RingGeometry(0.85, 1, 48).rotateX(-Math.PI / 2);
+  // 켜진 모터 둘레의 빛: 바닥에 번지는 원과 몸체 둘레의 후광. 옆에서 비스듬히 보이는 좌우 모터도 면적이 생긴다
+  const glowTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d');
+    const r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    r.addColorStop(0, 'rgba(255,48,28,1)'); r.addColorStop(0.45, 'rgba(255,40,24,0.55)'); r.addColorStop(1, 'rgba(255,40,24,0)');
+    g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  })();
+  const glowMat = () => new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, opacity: 0 });
+
+  const motors = Array.from({ length: 8 }, (_, k) => ({
+    k, ready: false, body: [], puck: [], led: null, center: new THREE.Vector3(), out: new THREE.Vector3(0, 0, -1), bodyOff: null, ledOff: null,
+    pool: (() => { const m = new THREE.Mesh(flat, glowMat()); m.visible = false; m.renderOrder = 2; scene.add(m); return m; })(),
+    halo: (() => { const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, opacity: 0 })); m.visible = false; m.renderOrder = 3; scene.add(m); return m; })(),
+    mark: (() => { const m = new THREE.Mesh(markGeo, new THREE.MeshBasicMaterial({ color: PENDING, transparent: true, depthWrite: false, toneMapped: false })); m.visible = false; scene.add(m); return m; })(),
+  }));
+  const occluders = [];
+
+  // ---- HTML 표시: 방향 이름 4개와 상태 꼬리표 ----
+  const words = [0, 2, 4, 6].map((k) => {
+    const el = document.createElement('span');
+    el.className = 'dir';
+    el.textContent = STAGE_NAMES[k];
+    el.dataset.k = k;
+    labelLayer.appendChild(el);
+    return el;
   });
-
-  // ---- HTML 번호표: 3D 위치를 화면에 투영해 따라다닌다 ----
-  const labels = motors.map(({ k }) => {
-    const el = document.createElement('div');
-    el.className = 'mlabel';
-    el.innerHTML = `<b>${k}</b><span>${STAGE_NAMES[k]}</span><em></em>`;
+  const chips = motors.map(({ k }) => {
+    const el = document.createElement('span');
+    el.className = 'chip';
+    el.dataset.k = k;
+    el.hidden = true;
     labelLayer.appendChild(el);
     return el;
   });
 
   // ---- 시점 ----
-  const view = { yaw: 0, pitch: DEFAULT_PITCH, dist: 9 };
+  const view = { yaw: 0, pitch: DEFAULT_PITCH, dist: 1.2 };
   let tween = null;
-  let beltRx = 1.17;
-  let beltRz = 0.83;
+  let closeView = false;
+  let ring = { rx: 0.18, rz: 0.15 };
 
   function placeCamera() {
     const yaw = THREE.MathUtils.degToRad(view.yaw);
     const pitch = THREE.MathUtils.degToRad(view.pitch);
     camera.position.set(Math.sin(yaw) * Math.cos(pitch) * view.dist, Math.sin(pitch) * view.dist, Math.cos(yaw) * Math.cos(pitch) * view.dist);
-    camera.lookAt(0, 0, 0);
+    camera.lookAt(0, 0.01, 0);
     camera.updateMatrixWorld();
-    fill.position.copy(camera.position).multiplyScalar(0.9).add(new THREE.Vector3(0, 2, 0));
   }
 
-  const tmp = new THREE.Vector3();
-  const tmp2 = new THREE.Vector3();
+  const v = new THREE.Vector3();
+  const toScreen = (p, w, h) => { v.copy(p).project(camera); return [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h]; };
+  /** 고리 바깥 r만큼 떨어진 k번 방향의 점 */
+  const around = (k, r, y = 0.02) => {
+    const m = motors[k];
+    return new THREE.Vector3(m.center.x + m.out.x * r, y, m.center.z + m.out.z * r);
+  };
 
-  /** 번호표 위치(캔버스 픽셀). 모터에서 화면상 바깥쪽으로 표 크기만큼 비켜 놓는다. */
-  function labelPositions(w, h) {
-    const out = [];
-    for (let i = 0; i < 8; i++) {
-      const m = motors[i];
-      const el = labels[i];
-      const hw = (el.offsetWidth || 56) / 2;
-      const hh = (el.offsetHeight || 40) / 2;
-      tmp.copy(m.center).project(camera);
-      tmp2.copy(m.center).addScaledVector(m.out, -0.1).project(camera); // 띠 안쪽(몸 쪽)으로
-      let dx = (tmp2.x - tmp.x) * w;
-      let dy = -(tmp2.y - tmp.y) * h;
-      const len = Math.hypot(dx, dy) || 1;
-      dx /= len;
-      dy /= len;
-      const clear = Math.max(len * 0.35, 6); // 번호표는 고리 안쪽에 둔다. 하우징 몸체(바깥쪽)를 덮지 않는다
-      const gap = clear + Math.abs(dx) * hw + Math.abs(dy) * hh + LABEL_GAP;
-      out.push({ x: ((tmp.x + 1) / 2) * w + dx * gap, y: ((1 - tmp.y) / 2) * h + dy * gap, hw, hh });
-    }
-    return out;
-  }
-
-  function labelsOverlap(w, h) {
-    const p = labelPositions(w, h);
-    for (let i = 0; i < p.length; i++) {
-      for (let j = i + 1; j < p.length; j++) {
-        if (Math.abs(p[i].x - p[j].x) < p[i].hw + p[j].hw && Math.abs(p[i].y - p[j].y) < p[i].hh + p[j].hh) return true;
-      }
-    }
-    return false;
-  }
-
-  /** 기본 시점에서 번호표와 띠 전체가 캔버스 안에 들어오는 가장 가까운 거리를 구한다. */
+  /** 기본 시점에서 띠와 방향 이름이 캔버스 안에 들어오는 가장 가까운 거리. 위아래 여백을 같게 맞춘다. */
   function fit() {
     const w = canvas.clientWidth || 320;
     const h = canvas.clientHeight || 320;
     camera.aspect = w / h;
+    camera.clearViewOffset();
     camera.updateProjectionMatrix();
-    const rim = [];
+    const pts = [];
     for (let a = 0; a < 360; a += 10) {
       const r = THREE.MathUtils.degToRad(a);
-      for (const y of [-0.12, 0.12]) rim.push(new THREE.Vector3(Math.sin(r) * (beltRx + 0.16), y, Math.cos(r) * (beltRz + 0.16)));
+      for (const y of [0, 0.045]) pts.push(new THREE.Vector3(Math.sin(r) * (ring.rx + 0.012), y, Math.cos(r) * (ring.rz + 0.012)));
+      // 켜진 좌우 모터의 바닥 빛이 캔버스 끝에서 잘리지 않게
+      if (Math.abs(Math.sin(r)) > 0.9) pts.push(new THREE.Vector3(Math.sin(r) * (ring.rx + 0.058), 0, Math.cos(r) * (ring.rz + 0.058)));
     }
-    // 켜진 모터의 파동(반지름 약 0.36)도 잘리지 않게 포함한다
-    for (const m of motors) if (m.node) rim.push(new THREE.Vector3(m.center.x + m.out.x * 0.34, WAVE_Y, m.center.z + m.out.z * 0.34));
-    const savedYaw = view.yaw;
-    const savedPitch = view.pitch;
+    const saved = { yaw: view.yaw, pitch: view.pitch };
     view.yaw = 0;
     view.pitch = DEFAULT_PITCH;
-    camera.clearViewOffset();
-    let dist = 9;
+    const lab = parseFloat(getComputedStyle(labelLayer).fontSize) || 14;
+    let dist = 1.2;
     let ext = { y0: 0, y1: h };
-    for (let it = 0; it < 16; it++) {
+    for (let it = 0; it < 14; it++) {
       view.dist = dist;
       placeCamera();
       let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-      const add = (x, y, hw, hh) => { x0 = Math.min(x0, x - hw); x1 = Math.max(x1, x + hw); y0 = Math.min(y0, y - hh); y1 = Math.max(y1, y + hh); };
-      for (const p of rim) {
-        const v = p.clone().project(camera);
-        add(((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h, 0, 0);
-      }
-      if (motors[0].node) for (const l of labelPositions(w, h)) add(l.x, l.y, l.hw, l.hh);
+      for (const p of pts) { const [x, y] = toScreen(p, w, h); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      // 방향 이름과 꼬리표 자리(글자 크기 기준)
+      x0 -= lab * 2.9; x1 += lab * 2.9; y0 -= lab * 1.7; y1 += lab * 1.5;
       ext = { y0, y1 };
       const halfW = Math.max(w / 2 - x0, x1 - w / 2) + FIT_MARGIN;
       const halfH = (y1 - y0) / 2 + FIT_MARGIN;
       dist *= Math.pow(Math.max(0.05, halfW / (w / 2), halfH / (h / 2)), 0.9);
     }
-    // 위아래 여백이 같도록 화면 안에서 위치를 맞춘다
-    const shift = (ext.y0 + ext.y1) / 2 - h / 2;
     view.dist = dist;
-    camera.setViewOffset(w, h, 0, shift, w, h);
-    view.yaw = savedYaw;
-    view.pitch = savedPitch;
+    camera.setViewOffset(w, h, 0, (ext.y0 + ext.y1) / 2 - h / 2, w, h);
+    view.yaw = saved.yaw;
+    view.pitch = saved.pitch;
     placeCamera();
   }
 
@@ -244,36 +240,33 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError } = {}) {
   }
 
   function resetView() {
-    if (reduceMotion()) {
-      setView(0, DEFAULT_PITCH);
-      return;
-    }
-    const from = { yaw: ((view.yaw + 180) % 360 + 360) % 360 - 180, pitch: view.pitch };
-    tween = { t0: performance.now(), from, dur: 320 };
+    if (reduceMotion()) { setView(0, DEFAULT_PITCH); return; }
+    tween = { t0: performance.now(), from: { yaw: ((view.yaw + 180) % 360 + 360) % 360 - 180, pitch: view.pitch }, dur: 320 };
   }
 
+  // ---- 끌어서 돌려 보기. 터치는 처음 움직인 방향으로 잠근다: 가로면 회전, 세로면 페이지 스크롤 ----
   let drag = null;
   canvas.style.touchAction = 'pan-y';
   canvas.addEventListener('pointerdown', (e) => {
-    drag = { x: e.clientX, y: e.clientY, yaw: view.yaw, pitch: view.pitch, moved: false, id: e.pointerId };
+    drag = { x: e.clientX, y: e.clientY, yaw: view.yaw, pitch: view.pitch, axis: null, id: e.pointerId, touch: e.pointerType !== 'mouse' };
     tween = null;
   });
   canvas.addEventListener('pointermove', (e) => {
     if (!drag || e.pointerId !== drag.id) return;
     const dx = e.clientX - drag.x;
     const dy = e.clientY - drag.y;
-    if (!drag.moved && Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
-    if (!drag.moved) {
-      drag.moved = true;
+    if (!drag.axis) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      drag.axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+      if (drag.touch && drag.axis === 'y') { drag = null; return; }
       canvas.setPointerCapture(e.pointerId);
     }
-    setView(drag.yaw - dx * 0.45, drag.pitch + dy * 0.25);
-    canvas.dispatchEvent(new CustomEvent('viewchange'));
+    setView(drag.yaw - dx * 0.45, drag.touch ? drag.pitch : drag.pitch + dy * 0.25);
   });
   const endDrag = () => { drag = null; };
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
-  canvas.addEventListener('dblclick', () => { resetView(); canvas.dispatchEvent(new CustomEvent('viewchange')); });
+  canvas.addEventListener('dblclick', resetView);
   canvas.tabIndex = 0;
   canvas.addEventListener('keydown', (e) => {
     const step = e.shiftKey ? 30 : 12;
@@ -284,52 +277,74 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError } = {}) {
     else if (e.key === 'Home' || e.key === '0') resetView();
     else return;
     e.preventDefault();
-    canvas.dispatchEvent(new CustomEvent('viewchange'));
   });
 
   // ---- 모델 로드 ----
+  const texLoader = new THREE.TextureLoader();
+  const tex = (name, kind, rep) => {
+    const t = texLoader.load(asset(`tex/${name}_${kind}.${kind === 'c' ? 'jpg' : 'png'}`));
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(rep, rep);
+    t.anisotropy = 8;
+    if (kind === 'c') t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  const make = (key, vertexColors) => {
+    const { t, rep = 1, ns = 1, c = 0x888888, sheenColor, ...rest } = LOOK[key] || LOOK.pod;
+    const m = new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.6, vertexColors, ...rest });
+    if (sheenColor) m.sheenColor = new THREE.Color(sheenColor);
+    if (t) { m.map = tex(t, 'c', rep); m.normalMap = tex(t, 'n', rep); m.normalScale.set(ns, ns); }
+    m.name = key;
+    return m;
+  };
   const state = { status: 'loading', error: '' };
-  const ready = new Promise((resolve) => {
-    new GLTFLoader().load(
-      new URL('../assets/belt.glb', import.meta.url).href,
-      (gltf) => {
-        scene.add(gltf.scene);
-        gltf.scene.updateMatrixWorld(true);
-        for (const m of motors) {
-          const node = gltf.scene.getObjectByName(`motor_${m.k}`);
-          const led = gltf.scene.getObjectByName(`motor_${m.k}_led`);
-          if (!node || !led) throw new Error(`motor_${m.k} 노드가 모델에 없습니다`);
-          m.node = node;
-          m.house = node.material;
-          m.lens = led.material;
-          m.houseBase = m.house.color.clone();
-          m.lensBase = m.lens.color.clone();
-          m.lens.emissive = new THREE.Color(0x000000);
-          m.house.emissive = new THREE.Color(0x000000);
-          node.getWorldPosition(m.center);
-          const o = node.userData.outward || [m.center.x, 0, m.center.z];
-          m.out.set(o[0], 0, o[2]).normalize();
-          m.top = m.center.clone().add(m.out.clone().multiplyScalar((node.userData.top_offset || 0.1)));
-          beltRx = Math.max(beltRx, Math.abs(m.center.x) + 0.12);
-          beltRz = Math.max(beltRz, Math.abs(m.center.z) + 0.12);
-        }
-        state.status = 'ok';
-        fit();
-        if (onLoad) onLoad();
-        resolve(true);
-      },
-      undefined,
-      (err) => {
-        state.status = 'error';
-        state.error = String((err && err.message) || err || '모델을 읽지 못했습니다');
-        if (onError) onError(state.error);
-        resolve(false);
-      },
-    );
+  const ready = new GLTFLoader().loadAsync(asset('assets/belt.glb')).then((gltf) => {
+    const cache = {};
+    gltf.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      const raw = o.material.name;
+      const mt = raw.match(/^(pod|puck|led)_(\d)$/);
+      const vc = !!o.geometry.attributes.color;
+      o.castShadow = o.receiveShadow = true;
+      if (mt) {
+        const k = +mt[2];
+        o.material = cache[raw] ??= make(mt[1], vc);
+        // 몸체(바깥 렌즈)는 모터 색을 그대로, 안쪽 패드는 옅게만 칠한다(안쪽이 밝으면 벨트 구멍 안에 빨간 번짐이 떠 보인다)
+        if (mt[1] === 'pod' && !motors[k].body.includes(o.material)) motors[k].body.push(o.material);
+        if (mt[1] === 'puck' && !motors[k].puck.includes(o.material)) motors[k].puck.push(o.material);
+        if (mt[1] === 'led') motors[k].led = o.material;
+      } else {
+        o.material = cache[`${raw}:${vc}`] ??= make(raw, vc);
+      }
+      if (/^(box|boxi|b|button|bk|seam)/.test(o.name) || /^(box|button|steel|dark)$/.test(raw)) occluders.push(o);
+    });
+    scene.add(gltf.scene);
+    gltf.scene.updateMatrixWorld(true);
+    let rx = 0, rz = 0;
+    for (const m of motors) {
+      const node = gltf.scene.getObjectByName(`motor_${m.k}`);
+      if (!node || !m.body.length || !m.led) throw new Error(`motor_${m.k} 노드가 모델에 없습니다`);
+      new THREE.Box3().setFromObject(node).getCenter(m.center);
+      const o = node.userData.outward;
+      if (o) m.out.set(o[0], 0, o[2]).normalize(); else m.out.set(m.center.x, 0, m.center.z).normalize();
+      m.bodyOff = m.body.map((b) => b.color.clone());
+      m.puckOff = m.puck.map((b) => b.color.clone());
+      m.ledOff = m.led.color.clone();
+      m.node = node;
+      m.ready = true;
+      rx = Math.max(rx, Math.abs(m.center.x));
+      rz = Math.max(rz, Math.abs(m.center.z));
+    }
+    ring = { rx: rx + 0.01, rz: rz + 0.01 };
+    state.status = 'ok';
+    resize();
+    if (onLoad) onLoad();
+    return true;
   }).catch((err) => {
     state.status = 'error';
-    state.error = String((err && err.message) || err);
+    state.error = String((err && err.message) || err || '모델을 읽지 못했습니다');
     if (onError) onError(state.error);
+    return false;
   });
 
   function resize() {
@@ -337,49 +352,46 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError } = {}) {
     const h = canvas.clientHeight || 320;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w, h, false);
-    // 번호표 글자는 글꼴 설정이 아니라 3D 영역 크기에 맞춘다
-    labelLayer.style.setProperty('--lab', `${Math.round(Math.max(13, Math.min(h * 0.034, 64)))}px`);
-    labelLayer.dataset.size = h < 250 || w < 340 ? 'xs' : h < 400 || w < 520 ? 's' : 'l';
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-    fit();
-    // 번호표가 서로 겹치면 겹치지 않을 때까지 글자를 줄인다(좁은 3D 영역, 큰 글꼴 설정)
-    let lab = Math.round(Math.max(13, Math.min(h * 0.034, 64)));
-    for (let pass = 0; pass < 6 && motors[0].node && labelsOverlap(w, h); pass++) {
-      lab = Math.max(9, Math.round(lab * 0.85));
-      labelLayer.style.setProperty('--lab', `${lab}px`);
-      if (lab <= 11) labelLayer.dataset.size = 'xs';
-      fit();
-    }
-    render(); // 크기가 바뀐 즉시 다시 그려 빈 프레임이 보이지 않게 한다
-    updateLabels();
+    if (!closeView) fit();
+    render();
   }
 
   // ---- HAP 상태 반영 ----
-  const track = motors.map(() => ({ onAt: null, offAt: null, wasOn: false, on: false, glow: false }));
+  const track = motors.map(() => ({ k: 0, gray: false, pending: null, mismatch: false, chip: '' }));
+  let guideDir = null;
 
-  function applySnapshot(snap, now) {
+  /** snap: store.snapshot(). guide: 화살표로 보일 방향(0~7) 또는 null */
+  function applySnapshot(snap, now, guide = null) {
+    guideDir = guide;
+    let active = 0;
     for (let i = 0; i < 8; i++) {
       const m = snap.motors[i];
       const t = track[i];
       const gray = !!(m.stale || snap.noHap || snap.disconnected);
       const on = !gray && m.on;
-      const glow = !gray && !m.on && m.afterglow;
-      if (on && !t.wasOn) t.onAt = now;
-      if (!on && t.wasOn) t.offAt = now;
-      t.wasOn = on;
-      t.on = on;
-      t.glow = glow;
-      t.glowLeft = m.afterglowLeft || 0;
+      const glow = !gray && !on && m.afterglow;
+      const lvl = m.level == null ? 1 : m.level; // 벨트가 보고한 듀티 비율(강함 1, 약함 그보다 작음)
+      t.weak = on && m.grade === 'weak';
+      t.glowWeak = glow && (m.glowLevel == null ? 1 : m.glowLevel) < 0.98;
+      t.k = on ? 1 : glow ? Math.min(1, (m.afterglowLeft || 0) / AFTERGLOW_MS) : 0;
+      t.lvl = lvl;
       t.gray = gray;
       t.pending = !gray && m.pending ? m.pendingState : null;
       t.mismatch = !gray && m.mismatch;
-      const el = labels[i];
-      el.dataset.state = gray ? 'stale' : on ? 'on' : glow ? 'glow' : 'off';
-      const note = el.querySelector('em');
-      const text = m.mismatch ? '불일치' : m.pending ? (m.pendingState === 'timeout' ? '무응답' : '대기') : '';
-      if (note.textContent !== text) note.textContent = text;
-      el.dataset.note = text ? (m.pendingState === 'timeout' || m.mismatch ? 'warn' : 'wait') : '';
+      t.chip = on ? (t.weak ? '약함' : '진동 중') : glow ? '잔광' : t.mismatch ? '불일치' : t.pending === 'timeout' ? '무응답' : t.pending ? '명령 대기' : '';
+      t.kind = on || glow ? 'on' : t.chip ? 'warn' : '';
+      if (t.chip && !t.weak) active++;
+    }
+    // 여러 개가 함께 켜지면(경로 없음 전체 진동 등) 꼬리표 대신 제목이 말한다
+    for (let i = 0; i < 8; i++) {
+      const t = track[i];
+      const el = chips[i];
+      // 약한 모터의 꼬리표는 좁은 화면에서 이웃 꼬리표와 겹치므로 생략한다. 벨트 아래 "양옆 약하게 진동 중" 줄과 제목 부제, 모터 목록이 글자로 말한다
+      const hideWeak = t.weak && canvas.clientWidth < 560;
+      const text = active <= 2 && t.chip && !hideWeak ? `${STAGE_NAMES[i]} ${t.chip}` : '';
+      if (el.textContent !== text) el.textContent = text;
+      el.hidden = !text;
+      el.dataset.kind = t.weak ? 'weak' : t.kind;
     }
   }
 
@@ -387,81 +399,90 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError } = {}) {
     for (let i = 0; i < 8; i++) {
       const m = motors[i];
       const t = track[i];
-      const f = fx[i];
-      if (!m.node) continue;
-      let k = 0;                                  // 0..1 발광 세기
-      if (t.on) k = 1;
-      else if (t.glow) k = Math.min(1, t.glowLeft / AFTERGLOW_MS);
-      // 발광
-      m.lens.emissive.copy(ON_RED).multiplyScalar(k * 3.2);
-      m.lens.color.copy(m.lensBase).lerp(ON_RED, k * 0.5);
-      m.house.emissive.copy(HOUSE_ON).multiplyScalar(k * 1.6);
+      if (!m.ready) continue;
+      const wk = t.weak || t.glowWeak; // 보고된 듀티가 낮은 모터
       if (t.gray) {
-        m.house.color.copy(m.houseBase).lerp(STALE_TINT, 0.55);
-        m.lens.color.copy(LENS_OFF);
+        m.body.forEach((b, j) => { b.color.copy(m.bodyOff[j]).lerp(STALE, 0.5); b.emissive.setRGB(0, 0, 0); });
+        m.puck.forEach((b, j) => { b.color.copy(m.puckOff[j]).lerp(STALE, 0.5); b.emissive.setRGB(0, 0, 0); });
+        m.led.color.copy(m.ledOff);
+        m.led.emissive.setRGB(0, 0, 0);
+      } else if (wk) {
+        // 약함: 어두운 적갈색, 발광 없음. 강한 모터와 색 하나가 아니라 밝기·발광·크기가 모두 다르다
+        const kk = 0.8 * t.k * t.lvl;
+        m.body.forEach((b, j) => { b.color.copy(m.bodyOff[j]).lerp(WEAK, kk); b.emissive.setRGB(0, 0, 0); });
+        m.puck.forEach((b, j) => { b.color.copy(m.puckOff[j]).lerp(WEAK, kk * 0.4); b.emissive.setRGB(0, 0, 0); });
+        m.led.color.copy(m.ledOff).lerp(HOT, 0.2 * t.k);
+        m.led.emissive.copy(HOT).multiplyScalar(0.3 * t.k);
       } else {
-        m.house.color.copy(m.houseBase).lerp(HOUSE_RED, k * 0.62);
+        m.body.forEach((b, j) => { b.color.copy(m.bodyOff[j]).lerp(RED, t.k); b.emissive.copy(RED).multiplyScalar(0.3 * t.k); });
+        m.puck.forEach((b, j) => { b.color.copy(m.puckOff[j]).lerp(RED, 0.3 * t.k); b.emissive.setRGB(0, 0, 0); });
+        m.led.color.copy(m.ledOff).lerp(HOT, t.k);
+        m.led.emissive.copy(HOT).multiplyScalar(1.6 * t.k);
       }
-      // 파동: 보고된 ON 동안과 잔광 안에서만. 켜진 시각부터 시작한다.
-      const live = k > 0;
-      for (let j = 0; j < WAVE_COUNT; j++) {
-        const ring = f.rings[j];
-        if (!live || reduceMotion()) {
-          ring.visible = false;
-          continue;
-        }
-        const born = (t.onAt ?? now) + j * (WAVE_PERIOD / WAVE_COUNT);
-        const age = now - born;
-        if (age < 0) {
-          ring.visible = false;
-          continue;
-        }
-        const phase = (age % WAVE_PERIOD) / WAVE_PERIOD;
-        const ease = 1 - (1 - phase) * (1 - phase);
-        const s = 0.10 + 0.21 * ease;
-        ring.visible = true;
-        ring.position.set(m.center.x, WAVE_Y, m.center.z);
-        ring.scale.set(s, 1, s);
-        ring.material.opacity = (1 - phase) * 0.85 * k;
+      const warn = t.pending || t.mismatch;
+      const lit = t.k > 0 && !t.gray && !wk; // 바닥 빛과 빛무리는 목표(강한) 모터만
+      m.pool.visible = m.halo.visible = lit;
+      if (lit) {
+        // 모터 바깥면이 카메라 반대쪽이면(먼 쪽 모터) 띠가 바닥 빛을 가리므로 고리 안쪽 바닥에 둔다
+        // face: 1이면 바깥면이 카메라를 향함, 0이면 옆으로 비스듬함, -1이면 반대쪽. 옆일수록 빛을 크게 해 8개가 비슷하게 보이게 한다
+        const cx = camera.position.x - m.center.x, cz = camera.position.z - m.center.z;
+        const face = (m.out.x * cx + m.out.z * cz) / (Math.hypot(cx, cz) || 1);
+        const off = face < -0.3 ? -0.03 : 0.014;
+        const side = face < -0.3 ? 0.6 : 1 - Math.abs(face);
+        m.pool.position.set(m.center.x + m.out.x * off, 0.0008, m.center.z + m.out.z * off);
+        m.pool.scale.setScalar((0.058 + 0.026 * side)).setY(1);
+        m.pool.material.opacity = (0.6 + 0.4 * side) * t.k;
+        m.halo.position.set(m.center.x + m.out.x * 0.012, m.center.y, m.center.z + m.out.z * 0.012);
+        m.halo.scale.setScalar(0.05);
+        m.halo.material.opacity = 0.55 * t.k;
       }
-      if (live) {
-        f.glow.visible = true;
-        f.glow.position.copy(m.top);
-        f.glow.scale.setScalar(0.42 + 0.1 * k);
-        f.glow.material.opacity = 0.8 * k;
-      } else {
-        f.glow.visible = false;
-      }
-      // 명령 대기 / 무응답 / 불일치 표식 (노랑·주황, 빨강 아님)
-      if (t.pending || t.mismatch) {
-        f.mark.visible = true;
-        f.mark.position.set(m.center.x, WAVE_Y - 0.02, m.center.z);
-        f.mark.scale.setScalar(t.pending === 'timeout' || t.mismatch ? 1.35 : 1.2);
-        f.mark.material.color.setHex(t.pending === 'timeout' || t.mismatch ? TIMEOUT : PENDING);
-        f.mark.material.opacity = 0.95;
-      } else {
-        f.mark.visible = false;
+      m.mark.visible = !!warn;
+      if (warn) {
+        m.mark.position.set(m.center.x, 0.0012, m.center.z);
+        m.mark.scale.setScalar(0.03);
+        m.mark.material.color.setHex(t.pending === 'timeout' || t.mismatch ? TIMEOUT : PENDING);
       }
     }
+    arrow.visible = guideDir != null && motors[0].ready;
+    if (arrow.visible) arrow.rotation.set(-Math.PI / 2, 0, -guideDir * Math.PI / 4);
+  }
+
+  function place(el, k, r, y, avoid = null) {
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    const [x, yy] = toScreen(around(k, r, y), w, h);
+    const hw = el.offsetWidth / 2;
+    const hh = el.offsetHeight / 2;
+    let cx = Math.max(hw + 4, Math.min(w - hw - 4, x));
+    // 아래 왼쪽의 '원위치' 줄 높이만큼은 비운다
+    const tools = canvas.parentElement.querySelector('.belt-tools');
+    const floor = h - (tools && tools.offsetHeight && cx - hw < tools.offsetLeft + tools.offsetWidth ? tools.offsetHeight + 6 : 4);
+    let cy = Math.max(hh + 4, Math.min(floor - hh, yy));
+    // 좌우 모터의 꼬리표는 바닥 빛을 가리지 않게 모터 바로 위에 둔다
+    if (avoid && Math.abs(motors[k].out.x) > 0.9) {
+      cx = Math.max(hw + 4, Math.min(w - hw - 4, (avoid.x0 + avoid.x1) / 2));
+      cy = Math.max(hh + 4, avoid.y0 - hh - 8);
+    }
+    // 꼬리표가 켜진 모터 몸체를 덮으면 모터 위쪽으로 비켜 놓는다(아래쪽 모터는 아래로)
+    else if (avoid && cx - hw < avoid.x1 && avoid.x0 < cx + hw && cy - hh < avoid.y1 && avoid.y0 < cy + hh) {
+      const below = (avoid.y0 + avoid.y1) / 2 > h * 0.62;
+      cy = below ? avoid.y1 + hh + 6 : avoid.y0 - hh - 6;
+      if (cy - hh < 4 || cy + hh > h - 4) cy = below ? avoid.y0 - hh - 6 : avoid.y1 + hh + 6;
+    }
+    el.style.transform = `translate(${Math.round(cx - hw)}px, ${Math.round(cy - hh)}px)`;
   }
 
   function updateLabels() {
-    const w = canvas.clientWidth;
-    const h = canvas.clientHeight;
-    const pos = motors[0].node ? labelPositions(w, h) : null;
-    for (let i = 0; i < 8; i++) {
-      const el = labels[i];
-      if (!pos) {
-        el.style.visibility = 'hidden';
-        continue;
-      }
-      const l = pos[i];
-      // 돌려 보는 동안에도 번호표가 화면 밖으로 잘리지 않게 가장자리에서 멈춘다
-      const x = Math.min(w - l.hw - 2, Math.max(l.hw + 2, l.x));
-      const y = Math.min(h - l.hh - 2, Math.max(l.hh + 2, l.y));
-      el.style.visibility = 'visible';
-      el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
+    if (closeView) return;
+    if (!motors[0].ready) { labelLayer.hidden = true; return; }
+    labelLayer.hidden = false;
+    const lit = new Set(track.map((t, i) => (t.chip ? i : -1)));
+    for (const el of words) {
+      const k = +el.dataset.k;
+      el.hidden = lit.has(k) && !chips[k].hidden;
+      if (!el.hidden) place(el, k, 0.04, k === 0 ? 0.05 : 0.02);
     }
+    chips.forEach((el, k) => { if (!el.hidden) place(el, k, 0.05, 0.02, api.motorRect(k)); });
   }
 
   function render(now = performance.now()) {
@@ -476,9 +497,33 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError } = {}) {
     updateLabels();
   }
 
+  /** 점검용: 여러 시점에서 카메라 -> 모터 중심 광선이 제어부·버클에 먼저 맞는지 본다 */
+  function occlusionScan(step = 15) {
+    const ray = new THREE.Raycaster();
+    const saved = { yaw: view.yaw, pitch: view.pitch };
+    const hits = [];
+    for (let yaw = 0; yaw < 360; yaw += step) {
+      for (let pitch = MIN_PITCH; pitch <= MAX_PITCH; pitch += 6) {
+        setView(yaw, pitch);
+        for (const m of motors) {
+          const top = m.center.clone().addScaledVector(m.out, 0.004);
+          const dir = top.clone().sub(camera.position);
+          const len = dir.length();
+          ray.set(camera.position, dir.normalize());
+          ray.far = len - 0.002;
+          const hit = ray.intersectObjects(occluders, false)[0];
+          // 모터 바깥면이 카메라를 향할 때만 센다(반대편 모터는 띠가 가리는 것이 정상)
+          const facing = m.out.dot(camera.position.clone().sub(m.center).setY(0).normalize()) > 0.15;
+          if (hit && facing) hits.push({ yaw, pitch, motor: m.k, by: hit.object.name });
+        }
+      }
+    }
+    setView(saved.yaw, saved.pitch);
+    return hits;
+  }
+
   placeCamera();
-  resize();
-  return {
+  const api = {
     resize,
     applySnapshot,
     render,
@@ -487,22 +532,28 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError } = {}) {
     state,
     ready,
     view,
-    /** 화면 확인용: 띠가 차지하는 화면 범위(캔버스 픽셀) */
-    beltBounds: () => {
+    occlusionScan,
+    occluderCount: () => occluders.length,
+    /** 점검용: 켜진 모터 몸체의 화면 범위(캔버스 픽셀) */
+    motorRect(k) {
+      const m = motors[k];
+      if (!m.ready) return null;
+      const b = new THREE.Box3().setFromObject(m.node);
       const w = canvas.clientWidth, h = canvas.clientHeight;
       let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-      for (let a = 0; a < 360; a += 5) {
-        const r = THREE.MathUtils.degToRad(a);
-        for (const y of [-0.13, 0.13]) {
-          const v = new THREE.Vector3(Math.sin(r) * beltRx, y, Math.cos(r) * beltRz).project(camera);
-          const px = ((v.x + 1) / 2) * w, py = ((1 - v.y) / 2) * h;
-          x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
-        }
+      for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
+        const [px, py] = toScreen(new THREE.Vector3(x, y, z), w, h);
+        x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
       }
-      return { x0, x1, y0, y1, w, h };
+      return { x0, x1, y0, y1 };
     },
-    /** 화면 확인용: 모터 라벨의 화면 위치 */
-    labelRects: () => labels.map((el) => el.getBoundingClientRect()),
     isDefaultView: () => Math.abs(view.yaw) < 0.5 && Math.abs(view.pitch - DEFAULT_PITCH) < 0.5,
+    /** 점검용 근접 시점 */
+    closeup(pos = [0.40, 0.17, 0.26], target = [0.10, 0.02, 0.03], fov = 26) {
+      camera.clearViewOffset(); camera.fov = fov; camera.position.set(...pos); camera.lookAt(...target); camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+      labelLayer.hidden = true; closeView = true;
+    },
   };
+  resize();
+  return api;
 }

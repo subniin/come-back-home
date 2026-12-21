@@ -138,6 +138,11 @@ export function createSimulator(onLine) {
   let mask = 0;
   let lastSentMask = -1;
   let lastHapAt = 0;
+  // 세기 차등(펌웨어 GRAD): 기본 꺼짐. 켜면 방향 신호가 목표 강하게 + 양옆 약하게, HAPD도 낸다.
+  let gradient = false;
+  let weakDuty = 150;
+  let weakMask = 0;
+  let lastSentWeak = 0;
   let phase = 'IDLE';
   let heading = 0;
   let x = 0;
@@ -168,15 +173,32 @@ export function createSimulator(onLine) {
     onLine(line, performance.now());
   }
 
+  function hex2(v) {
+    return (v & 0xff).toString(16).toUpperCase().padStart(2, '0');
+  }
+
   function hap(nowPerf) {
-    emit(`HAP,${tMs},${mask.toString(16).toUpperCase().padStart(2, '0')}`);
+    emit(`HAP,${tMs},${hex2(mask)}`);
+    if (gradient) {
+      let d = '';
+      for (let i = 0; i < 8; i++) d += hex2(!(mask & (1 << i)) ? 0 : weakMask & (1 << i) ? weakDuty : 255);
+      emit(`HAPD,${tMs},${d}`);
+    }
     lastSentMask = mask;
+    lastSentWeak = weakMask;
     lastHapAt = nowPerf;
   }
 
-  function setMask(next, nowPerf) {
+  function setMask(next, nowPerf, weak = 0) {
     mask = next & 0xff;
-    if (mask !== lastSentMask) hap(nowPerf);
+    weakMask = weak & mask;
+    if (mask !== lastSentMask || (gradient && weakMask !== lastSentWeak)) hap(nowPerf);
+  }
+
+  /** 방향 k 진동의 마스크. 차등 모드면 양옆(k±1)이 약하게 함께 켜진다. */
+  function setDir(k, nowPerf) {
+    const side = gradient ? (1 << ((k + 7) % 8)) | (1 << ((k + 1) % 8)) : 0;
+    setMask((1 << k) | side, nowPerf, side);
   }
 
   function startConfirm(nowPerf) {
@@ -239,7 +261,7 @@ export function createSimulator(onLine) {
       } else if (dirOffUntil && tMs >= dirOffUntil) {
         dirOffUntil = 0;
         dirOnUntil = tMs + 250;
-        setMask(1 << dirMotor, nowPerf);
+        setDir(dirMotor, nowPerf);
       }
     } else if (pulseUntil && tMs >= pulseUntil) {
       pulseUntil = 0;
@@ -269,6 +291,8 @@ export function createSimulator(onLine) {
       running = true;
       tMs = 0;
       mask = 0;
+      weakMask = 0;
+      lastSentWeak = 0;
       lastSentMask = -1;
       lastHapAt = 0;
       phase = 'IDLE';
@@ -314,7 +338,7 @@ export function createSimulator(onLine) {
         dirMotor = dir;
         dirOnUntil = tMs + 250;
         dirOffUntil = 0;
-        setMask(1 << dir, nowPerf);
+        setDir(dir, nowPerf);
         emit(`GUIDE,dir=${dir},wp=0,remain=${(path.length * 0.7).toFixed(1)}m`);
         return;
       }
@@ -339,14 +363,36 @@ export function createSimulator(onLine) {
         setMask(0x44, nowPerf);
         return;
       }
+      const grad = /^GRAD(?:\s+(ON|OFF|WEAK\s+(\d+)))?$/i.exec(c);
+      if (grad) {
+        const arg = (grad[1] || '').toUpperCase();
+        if (arg === 'ON' || arg === 'OFF') gradient = arg === 'ON';
+        else if (arg.startsWith('WEAK')) {
+          if (Number(grad[2]) > 255) {
+            emit('ERR,GRAD ON|OFF|WEAK 0-255');
+            return;
+          }
+          weakDuty = Number(grad[2]);
+        }
+        lastSentMask = -1; // 모드가 바뀌었으니 HAP(/HAPD)를 다시 보고한다
+        if (dirMotor >= 0 && mask) setDir(dirMotor, nowPerf); // 진행 중인 방향 진동은 세기만 바뀐다
+        else hap(nowPerf);
+        emit(`GRAD,${gradient ? 'ON' : 'OFF'},weak=${weakDuty}`);
+        return;
+      }
+      if (/^GRAD\b/i.test(c)) {
+        emit('ERR,GRAD ON|OFF|WEAK 0-255'); // 펌웨어와 같이 잘못된 인자는 모두 같은 오류
+        return;
+      }
       const dir = /^DIR\s+([0-7])$/i.exec(c);
       if (dir) {
         dirMotor = Number(dir[1]);
         dirOnUntil = tMs + 250;
         dirOffUntil = 0;
         const prev = mask;
-        setMask(1 << dirMotor, nowPerf);
-        if (mask === prev) hap(nowPerf);
+        const prevWeak = weakMask;
+        setDir(dirMotor, nowPerf);
+        if (mask === prev && weakMask === prevWeak) hap(nowPerf);
         emit(`MOTOR,DIR,${dirMotor}`);
         return;
       }
@@ -384,7 +430,7 @@ export function createSimulator(onLine) {
             if (d !== dirMotor) {
               dirMotor = d;
               dirOnUntil = tMs + 250;
-              setMask(1 << d, nowPerf);
+              setDir(d, nowPerf);
               emit(`GUIDE,dir=${d},wp=0,remain=${dist.toFixed(1)}m`);
             }
           }
