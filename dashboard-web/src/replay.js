@@ -315,6 +315,9 @@ export function createSimulator(onLine) {
       const nowPerf = performance.now();
       const c = cmd.trim();
       if (/^START$/i.test(c)) {
+        // 펌웨어와 같이 테스트 중 START는 그 테스트를 중단 표시로 끝낸다
+        if (testId) emit(`TESTLOG,END,${testId},${tMs},ABORTED`);
+        testId = null;
         phase = 'RECORDING';
         x = 0;
         y = 0;
@@ -443,9 +446,17 @@ export function createSimulator(onLine) {
         return;
       }
       // 보정·테스트 명령. 펌웨어와 같은 응답 줄을 만든다
+      // 미션 중(복귀 중, 테스트가 아닌 기록 중)에는 보정값 변경과 TEST BEGIN을 거절한다
+      const busy = (name) => {
+        if (phase !== 'RETURNING' && !(phase === 'RECORDING' && !testId)) return false;
+        emit(`ERR,BUSY,${name},${phase}`);
+        return true;
+      };
       const tb = /^TEST\s+BEGIN\s+(\S+)$/i.exec(c);
       if (tb) {
+        if (busy('TEST')) return;
         this.command('START');
+        emit('TRACK,ON');
         testId = tb[1];
         testSteps = 0;
         emit(`TESTLOG,BEGIN,${testId},${tMs}`);
@@ -459,10 +470,14 @@ export function createSimulator(onLine) {
         emit(`TESTSUM,${testId},steps=${testSteps},x=${x.toFixed(2)},y=${y.toFixed(2)},head=${lastRep.toFixed(1)},dist=${(testSteps * calStep).toFixed(2)},steplen=${calStep.toFixed(3)},headoff=${calHead.toFixed(1)},snap=0`);
         emit(`TESTLOG,END,${testId},${tMs}`);
         testId = null;
+        phase = 'IDLE';
+        dirMotor = -1;
+        emit('PHASE,IDLE');
         return;
       }
       const sl = /^STEPLEN\s+(\S+)$/i.exec(c);
       if (sl) {
+        if (busy('STEPLEN')) return;
         const v = Number(sl[1]);
         if (!(v >= 0.3 && v <= 1.2)) emit('ERR,STEPLEN 0.3~1.2');
         else {
@@ -473,6 +488,7 @@ export function createSimulator(onLine) {
       }
       const ho = /^HEADOFF\s+(\S+)$/i.exec(c);
       if (ho) {
+        if (busy('HEADOFF')) return;
         const v = Number(ho[1]);
         if (!(v >= -180 && v <= 180)) emit('ERR,HEADOFF -180~180');
         else {
@@ -483,6 +499,7 @@ export function createSimulator(onLine) {
       }
       if (/^CAL(\s+RESET)?$/i.test(c)) {
         if (/RESET/i.test(c)) {
+          if (busy('CAL')) return;
           calStep = 0.7;
           calHead = 0;
         }

@@ -24,7 +24,8 @@ static std::string last(const char* prefix) {
   return "";
 }
 static float savedLen = -1, savedOff = -1;
-static void saver(float l, float o) { savedLen = l; savedOff = o; }
+static bool saveOk = true;
+static bool saver(float l, float o) { savedLen = l; savedOff = o; return saveOk; }
 
 int main() {
   Controller c;
@@ -80,6 +81,88 @@ int main() {
   c.onCommand("CAL RESET", t);
   CHECK(c.stepLen() == cfg::STEP_LENGTH_M && c.headOff() == 0 && savedLen == cfg::STEP_LENGTH_M && savedOff == 0, "RESET → 기본값 + 저장");
   CHECK(last("CAL,steplen=0.700,headoff=0.0") != "", "RESET 응답");
+
+  printf("[미션 중 보정 변경 거절]\n");
+  c.onCommand("TEST BEGIN t05", t);
+  c.onCommand("TEST END", t);
+  CHECK(c.phase() == Phase::IDLE && has("PHASE,IDLE"), "TEST END → IDLE");
+  c.onCommand("RETURN", t);
+  CHECK(c.phase() == Phase::IDLE, "테스트 경로로 복귀 시작 안 됨");
+  c.onCommand("STEPLEN 0.6", t);
+  c.onCommand("HEADOFF 10", t);
+  CHECK(c.stepLen() == 0.6f && c.headOff() == 10, "IDLE에서는 변경 허용");
+  c.onCommand("START", t);
+  for (int i = 0; i < 4; i++) c.onStep(0, t += 600);
+  const char* busy[] = {"STEPLEN 0.8", "HEADOFF 20", "CAL RESET", "TEST BEGIN t06"};
+  const char* busyErr[] = {"ERR,BUSY,STEPLEN,RECORDING", "ERR,BUSY,HEADOFF,RECORDING", "ERR,BUSY,CAL,RECORDING",
+                           "ERR,BUSY,TEST,RECORDING"};
+  for (int k = 0; k < 4; k++) {
+    out.clear();
+    c.onCommand(busy[k], t);
+    CHECK(last(busyErr[k]) != "" && c.phase() == Phase::RECORDING, busyErr[k]);
+  }
+  CHECK(c.stepLen() == 0.6f && c.headOff() == 10 && fabsf(hypotf(c.x(), c.y()) - 2.4f) < 1e-3f, "기록 중 값·경로 그대로");
+  c.onCommand("RETURN", t);
+  CHECK(c.phase() == Phase::RETURNING, "복귀 시작");
+  const char* busyRet[] = {"ERR,BUSY,STEPLEN,RETURNING", "ERR,BUSY,HEADOFF,RETURNING", "ERR,BUSY,CAL,RETURNING",
+                           "ERR,BUSY,TEST,RETURNING"};
+  for (int k = 0; k < 4; k++) {
+    out.clear();
+    c.onCommand(busy[k], t);
+    CHECK(last(busyRet[k]) != "" && c.phase() == Phase::RETURNING, busyRet[k]);
+  }
+  CHECK(c.stepLen() == 0.6f && c.headOff() == 10, "복귀 중 값 그대로");
+  out.clear();
+  c.onCommand("CAL", t);
+  CHECK(last("CAL,steplen=0.600,headoff=10.0") != "", "CAL 조회는 언제나 허용");
+  c.onCommand("BLOCK", t);  // 되짚을 길 없음 → NO_ROUTE: 미션이 끝났으니 다시 허용
+  CHECK(c.phase() == Phase::NO_ROUTE, "NO_ROUTE");
+
+  printf("[테스트 중 START → 중단 표시]\n");
+  c.onCommand("TEST BEGIN t07", t);
+  out.clear();
+  c.onCommand("STEPLEN 0.65", t);
+  CHECK(c.stepLen() == 0.65f, "테스트 중에는 변경 허용");
+  c.onCommand("TEST BEGIN t08", t);
+  CHECK(last("TESTLOG,END,t07,") != "" && last("TESTLOG,END,t07,").find(",ABORTED") != std::string::npos &&
+            has("TESTLOG,BEGIN,t08"), "테스트 재시작: 이전 테스트 ABORTED");
+  out.clear();
+  c.onCommand("START", t);
+  CHECK(last("TESTLOG,END,t08,") == std::string("TESTLOG,END,t08,") + std::to_string(t) + ",ABORTED", "START: TESTLOG END ABORTED");
+  out.clear();
+  c.onCommand("TEST END", t);
+  CHECK(has("ERR,TEST BEGIN") && !has("TESTSUM"), "중단 뒤 TEST END는 ERR");
+  c.onCommand("TEST BEGIN t09", t);
+  out.clear();
+  c.onButtonShort(t);  // 기록 중 버튼 = RETURN (테스트 중이면 복귀 시작)
+  c.onCommand("CANCEL", t);
+  c.onCommand("TEST END", t);
+  c.onCommand("START", t);
+  CHECK(!has("TESTLOG,END,t09,") || last("TESTLOG,END,t09,").find("ABORTED") == std::string::npos, "정상 종료 뒤 START는 ABORTED 없음");
+
+  printf("[하드닝]\n");
+  c.onCommand("RETURN", t);
+  c.onCommand("BLOCK", t);  // 미션 종료(NO_ROUTE)
+  c.onCommand("TRACK OFF", t);
+  out.clear();
+  c.onCommand("TEST BEGIN t10", t);
+  CHECK(has("TRACK,ON") && has("TESTLOG,BEGIN,t10"), "TEST BEGIN → TRACK,ON");
+  c.onCommand("SIM STEP 0", t);
+  CHECK(has("STEP,"), "TRACK 켜짐: STEP 줄");
+  c.onCommand("HEADOFF 15", t);
+  c.onCommand("SIM HEAD 90", t);  // 보정 후 105
+  c.onCommand("SIM STEP", t);
+  c.onCommand("SIM STEP", t);
+  CHECK(fabsf(c.heading() - 105) < 1e-3f, "인자 없는 SIM STEP: HEADOFF 한 번만 (105 유지)");
+  c.onCommand("TEST END", t);
+  saveOk = false;
+  out.clear();
+  c.onCommand("STEPLEN 0.7", t);
+  CHECK(has("ERR,CAL save failed") && has("CAL,steplen=0.700"), "저장 실패 → ERR (RAM 값은 적용)");
+  saveOk = true;
+  CHECK(c.setCal(0.66f, -5) && c.stepLen() == 0.66f && c.headOff() == -5, "setCal 정상 값");
+  CHECK(!c.setCal(5.0f, -5) && c.stepLen() == cfg::STEP_LENGTH_M && c.headOff() == -5, "setCal 보폭 범위 밖 → 기본값");
+  CHECK(!c.setCal(NAN, 500) && c.stepLen() == cfg::STEP_LENGTH_M && c.headOff() == 0, "setCal NaN/범위 밖 → 기본값");
 
   printf(fails ? "\n%d FAIL\n" : "\nALL PASS\n", fails);
   return fails ? 1 : 0;

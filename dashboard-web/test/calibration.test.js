@@ -148,3 +148,98 @@ test('simulator answers TEST/STEPLEN/HEADOFF/CAL and its log feeds the analysis'
   assert.ok(Math.abs(r.steplenNew - 0.7) < 0.005);
   assert.ok(Math.abs(r.headoffNew - 0) < 0.2); // 15 적용 중 + 남은 오차 -15
 });
+
+test('steplen = true distance / detected steps, even if STEPLEN changed mid-test', () => {
+  // 0.7 m로 10걸음, 도중에 0.5 m로 바꿔 10걸음: dist=12, 종료 시 steplen=0.5, 실제 14 m / 20걸음
+  const lines = ['TESTLOG,BEGIN,m1,0'];
+  for (let i = 1; i <= 20; i++) lines.push(`STEP,${i * 600},0.00,${(i <= 10 ? i * 0.7 : 7 + (i - 10) * 0.5).toFixed(2)},90.0`);
+  lines.push('TESTSUM,m1,steps=20,x=0.00,y=12.00,head=90.0,dist=12.00,steplen=0.500,headoff=0.0,snap=0');
+  const r = analyzeTest({ lines, trueDistanceM: 14, trueHeading: 90 });
+  assert.ok(Math.abs(r.steplenNew - 0.7) < 1e-9); // 옛 식이면 0.5×14/12 = 0.583
+  const noSteps = analyzeTest({ lines: ['TESTSUM,z,steps=0,dist=0,steplen=0.7,headoff=0'], trueDistanceM: 5 });
+  assert.equal(noSteps.steplenNew, null);
+  assert.ok(noSteps.notes.some((n) => n.includes('걸음 수')));
+});
+
+test('heading std above 15 deg blocks HEADOFF but keeps STEPLEN', () => {
+  // 60°와 120°를 번갈아: 원형 평균 90°, 원형 표준편차 약 30°
+  const lines = ['TESTLOG,BEGIN,w1,0'];
+  for (let i = 1; i <= 20; i++) lines.push(`STEP,${i * 600},0,0,${i % 2 ? 60 : 120}`);
+  lines.push('TESTSUM,w1,steps=20,x=0,y=0,head=90.0,dist=14.00,steplen=0.700,headoff=0.0,snap=0');
+  const r = analyzeTest({ lines, trueDistanceM: 14, trueHeading: 90 });
+  assert.ok(r.headingStd > 15);
+  assert.equal(r.headoffNew, null);
+  assert.ok(r.notes.some((n) => n.includes('표준편차')));
+  assert.ok(Math.abs(r.steplenNew - 0.7) < 1e-9);
+  // 기본 합성 테스트(흔들림 없음)는 그대로 HEADOFF가 나온다
+  assert.notEqual(analyzeTest({ lines: synth(), trueDistanceM: 14, trueHeading: 90 }).headoffNew, null);
+});
+
+test('tests with gap outliers are excluded from combine with a note', () => {
+  const good = analyzeTest({ lines: synth({ id: 'ok' }), trueDistanceM: 14, trueHeading: 90 });
+  const gapLines = synth({ id: 'gap' });
+  const i = gapLines.findIndex((l) => l.startsWith('STEP,'));
+  gapLines.splice(i + 5, 3);
+  const gap = analyzeTest({ lines: gapLines, trueDistanceM: 50, trueHeading: 90 }); // 보폭 2.9 → 범위 밖이지만 헤딩은 나옴
+  assert.equal(gap.gapOutliers, 1);
+  assert.ok(gap.notes.some((n) => n.includes('합산에서 뺍니다')));
+  const c = combineTests([good, gap]);
+  assert.equal(c.excluded, 1);
+  assert.equal(c.steplenN, 1);
+  assert.equal(c.headoffN, 1);
+  assert.ok(c.notes[0].includes('gap'));
+  const only = combineTests([gap]);
+  assert.equal(only.headoff, null);
+  assert.deepEqual(recommendCommands(only), []);
+});
+
+test('aborted TESTLOG END closes the collector', () => {
+  const col = createTestCollector();
+  col.feed('TESTLOG,BEGIN,a1,5');
+  col.feed('STEP,6,0,1,0');
+  const ev = col.feed('TESTLOG,END,a1,9,ABORTED');
+  assert.equal(ev.event, 'end');
+  assert.equal(ev.aborted, true);
+  assert.equal(col.active, null);
+  assert.equal(col.feed('TESTLOG,END,a1,9,OTHER'), null);
+});
+
+test('simulator refuses calibration mid-mission like the firmware', async () => {
+  const { createSimulator } = await import('../src/replay.js');
+  const lines = [];
+  const sim = createSimulator((l) => lines.push(l));
+  sim.start();
+  try {
+  sim.command('START');
+  for (const cmd of ['STEPLEN 0.8', 'HEADOFF 5', 'CAL RESET', 'TEST BEGIN x']) sim.command(cmd);
+  assert.deepEqual(lines.filter((l) => l.startsWith('ERR,BUSY')), [
+    'ERR,BUSY,STEPLEN,RECORDING', 'ERR,BUSY,HEADOFF,RECORDING', 'ERR,BUSY,CAL,RECORDING', 'ERR,BUSY,TEST,RECORDING']);
+  sim.command('SIM STEP 0 2');
+  sim.command('RETURN');
+  sim.command('STEPLEN 0.8');
+  assert.equal(lines.at(-1), 'ERR,BUSY,STEPLEN,RETURNING');
+  sim.command('SIM STEP 180 2'); // 출발점 도착 → ARRIVED: 미션이 끝났으니 다시 허용
+  assert.ok(lines.some((l) => l.startsWith('PHASE,ARRIVED')));
+  lines.length = 0;
+  sim.command('TEST BEGIN t2');
+  assert.ok(lines.includes('TRACK,ON'));
+  assert.ok(lines.some((l) => l.startsWith('TESTLOG,BEGIN,t2,')));
+  sim.command('STEPLEN 0.65'); // 테스트 중 허용
+  assert.equal(lines.at(-1), 'CAL,steplen=0.650');
+  sim.command('TEST BEGIN t2b'); // 테스트 재시작 → 이전 테스트 중단 표시
+  assert.ok(lines.some((l) => /^TESTLOG,END,t2,\d+,ABORTED$/.test(l)));
+  sim.command('TEST END');
+  assert.equal(lines.at(-1), 'PHASE,IDLE');
+  sim.command('HEADOFF 3');
+  assert.equal(lines.at(-1), 'CAL,headoff=3.0');
+  sim.command('TEST BEGIN t3');
+  sim.command('START'); // 테스트 중 START → 중단 표시
+  assert.ok(lines.some((l) => /^TESTLOG,END,t3,\d+,ABORTED$/.test(l)));
+  sim.command('TEST END');
+  assert.equal(lines.at(-1), 'ERR,TEST BEGIN 먼저');
+  sim.command('TEST BEGIN t4'); // 이제 테스트가 아닌 기록 중
+  assert.equal(lines.at(-1), 'ERR,BUSY,TEST,RECORDING');
+  } finally {
+    sim.stop();
+  }
+});

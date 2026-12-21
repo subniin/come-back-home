@@ -39,6 +39,7 @@ constexpr float CORNER_SNAP_ANGLE_DEG = 45.0f;  // 꺾은 뒤 방향이 기록�
 constexpr float    STEP_HI_G        = 1.12f;
 constexpr float    STEP_LO_G        = 1.00f;
 constexpr uint32_t STEP_MIN_MS      = 300;
+constexpr uint32_t STEP_HEADING_GAP_MS = 1500; // 걸음 사이가 이보다 길면 걸음 헤딩 평균을 새로 시작 (멈춤 동안의 헤딩 제외)
 
 // ---------------- 복귀 안내 ----------------
 constexpr float    ARRIVE_RADIUS_M  = 1.0f;  // 웨이포인트 도달 판정 반경

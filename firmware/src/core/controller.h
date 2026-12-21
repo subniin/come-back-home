@@ -35,8 +35,9 @@ class Controller {
   void onButtonLong(uint32_t now);                      // 실내/실외 전환 (현재 안내 방식은 둘 다 PDR 되짚기)
 
   // ---- 보정값 (런타임 보폭 / 헤딩 오프셋). NVS 저장은 main.cpp가 saver 콜백으로 처리 ----
-  using CalSaveFn = void (*)(float stepLenM, float headOffDeg);
-  void  setCal(float stepLenM, float headOffDeg) { stepLen_ = stepLenM; headOff_ = headOffDeg; }
+  //   saver는 저장 성공 여부를 돌려준다. setCal은 부팅 때 NVS 값을 받으며, 범위 밖·NaN이면 기본값으로 바꾸고 false
+  using CalSaveFn = bool (*)(float stepLenM, float headOffDeg);
+  bool  setCal(float stepLenM, float headOffDeg);
   void  setCalSaver(CalSaveFn f) { calSave_ = f; }
   float stepLen() const { return stepLen_; }
   float headOff() const { return headOff_; }
@@ -54,7 +55,7 @@ class Controller {
   const HapticBelt&  belt() const { return belt_; }
 
  private:
-  void startMission();
+  void startMission(uint32_t now);
   void startReturn(uint32_t now);
   void cancelReturn();
   void updateGuidance(uint32_t now);
@@ -68,6 +69,7 @@ class Controller {
   void testBegin(const char* id, uint32_t now);
   void testEnd(uint32_t now);
   void calChanged();
+  bool calBusy(const char* cmd);
 
   HapticBelt   belt_;
   PathGraph    graph_;

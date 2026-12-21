@@ -167,11 +167,12 @@ void setupBle() {
 
 // 보정값(보폭/헤딩 오프셋) NVS 저장: STEPLEN/HEADOFF/CAL RESET 때 core가 호출
 Preferences prefs;
-void saveCal(float stepLen, float headOff) {
-  prefs.begin("cbh", false);
-  prefs.putFloat("steplen", stepLen);
-  prefs.putFloat("headoff", headOff);
+bool saveCal(float stepLen, float headOff) {
+  if (!prefs.begin("cbh", false)) return false;
+  bool ok = prefs.putFloat("steplen", stepLen) == sizeof(float);
+  ok = prefs.putFloat("headoff", headOff) == sizeof(float) && ok;
   prefs.end();
+  return ok;  // 실패하면 core가 ERR,CAL save failed를 낸다
 }
 
 // ============================================================================
@@ -196,8 +197,9 @@ void setup() {
   cmdQueue = xQueueCreate(8, sizeof(CmdMsg));
   ctrl.begin(motorWrite, logLine, motorDuty);
   prefs.begin("cbh", true);  // 저장된 보정값 불러오기 (없으면 config.h 기본값)
-  ctrl.setCal(prefs.getFloat("steplen", cfg::STEP_LENGTH_M), prefs.getFloat("headoff", 0));
+  bool calOk = ctrl.setCal(prefs.getFloat("steplen", cfg::STEP_LENGTH_M), prefs.getFloat("headoff", 0));
   prefs.end();
+  if (!calOk) logLine("WARN,CAL NVS 값이 범위 밖이라 기본값 사용");
   ctrl.setCalSaver(saveCal);
   setupBle();
 }
@@ -253,10 +255,10 @@ void handleLine(const char* line, uint32_t now) {
     if (end == p) return;
     p = end;
     float head = strtof(p, &end);
-    if (end == p) return;
+    if (end == p || !isfinite(acc) || !isfinite(head)) return;  // nan/inf가 위치를 망가뜨리지 않게
     ctrl.onHeading(head);
     stepHead.add(head);
-    if (stepDet.update(acc, now)) ctrl.onStep(stepHead.onStep(head), now);
+    if (stepDet.update(acc, now)) ctrl.onStep(stepHead.onStep(head, now), now);
     return;
   }
   ctrl.onCommand(line, now);
@@ -291,7 +293,7 @@ void loop() {
     if (readImu(acc, head)) {
       ctrl.onHeading(head);
       stepHead.add(head);
-      if (stepDet.update(acc, now)) ctrl.onStep(stepHead.onStep(head), now);
+      if (stepDet.update(acc, now)) ctrl.onStep(stepHead.onStep(head, now), now);
     }
   }
   // 3) 버튼

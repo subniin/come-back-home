@@ -56,14 +56,18 @@ DUMP                  ← 노드/간선/경로 CSV (실제 경로와 비교·시
 ## 보정과 테스트 로그
 걸음 기반 PDR의 거리·방향 오차를 로그로 분석해 보정값을 구하고 펌웨어에 적용한다.
 ```
-TEST BEGIN walk01   ← 경로 기록 초기화(START와 동일) + TESTLOG,BEGIN,walk01,<ms>
+TEST BEGIN walk01   ← 경로 기록 초기화(START와 동일) + TRACK ON + TESTLOG,BEGIN,walk01,<ms>  (id는 BLE로 8자 이하)
 (걷기)
-TEST END            ← TESTSUM,walk01,steps=..,x=..,y=..,head=..,dist=..,steplen=..,headoff=..,snap=.. + TESTLOG,END
+TEST END            ← TESTSUM,walk01,steps=..,x=..,y=..,head=..,dist=..,steplen=..,headoff=..,snap=.. + TESTLOG,END + PHASE,IDLE
 STEPLEN 0.66        ← 보폭 0.3~1.2m. NVS 저장(재부팅 후 유지), CAL,steplen=0.660
 HEADOFF -8.5        ← 헤딩 오프셋 -180~180°. 모든 헤딩에 한 번 더함. NVS 저장
 CAL / CAL RESET     ← 현재 보정값 출력 / config.h 기본값(보폭 0.70, 오프셋 0)으로 복원
 ```
-`dist`는 걸음마다 당시 보폭을 더한 이동거리다. `STEP` 로그의 x/y/heading은 보정이 반영된 값이고, 어떤 보정이 적용됐는지는 `TESTSUM`의 `steplen`/`headoff`로 안다. 헤딩 오프셋은 `onHeading`/`onStep` 입력 지점에서 한 번만 더하고 0~360°로 정규화한다. 보폭 기본값은 `config.h`의 `STEP_LENGTH_M`이고, NVS 저장은 `main.cpp`가 맡는다(core는 setter/getter만).
+`dist`는 걸음마다 당시 보폭을 더한 이동거리다. `STEP` 로그의 x/y/heading은 보정이 반영된 값이고, 어떤 보정이 적용됐는지는 `TESTSUM`의 `steplen`/`headoff`로 안다. 헤딩 오프셋은 `onHeading`/`onStep` 입력 지점에서 한 번만 더하고 0~360°로 정규화한다. 보폭 기본값은 `config.h`의 `STEP_LENGTH_M`이고, NVS 저장은 `main.cpp`가 맡는다(core는 setter/getter와 부팅 값 범위 검사만).
+
+미션 중(복귀 중, 또는 테스트가 아닌 기록 중)에는 `STEPLEN`/`HEADOFF`/`CAL RESET`/`TEST BEGIN`을 `ERR,BUSY,<명령>,<단계>`로 거절한다. 기록한 경로와 복귀가 다른 보폭·오프셋을 쓰면 되짚기가 어긋나기 때문이다. 테스트 중 `START`(스위치 포함)는 `TESTLOG,END,<id>,<ms>,ABORTED`를 낸 뒤 새 미션을 시작한다. 자세한 규칙은 `docs/protocol.md` 3.2.
+
+`HEADOFF` 주의: 폰 센싱 앱은 켤 때마다 자북에 다시 맞추므로 헤딩 오차가 앱 세션마다 다르다. 센싱 앱을 다시 켰으면 다시 잰다. 상수 오프셋은 기록과 복귀에 같이 들어가 되짚기에서는 상쇄되므로 주로 화면·지도 방향 맞춤용이다. 자이로 드리프트는 보정하지 않는다(아래 한계).
 
 ## PC 테스트
 ```
@@ -80,5 +84,6 @@ g++ -std=c++17 -I../src/core calibration_test.cpp ../src/core/*.cpp -o calibrati
 
 ## 한계
 - PDR은 걸을수록 오차가 쌓인다. 50m 정도까지는 현실적인 범위지만, 그 이상은 UWB 같은 보정 수단이 필요하다.
+- 자이로 헤딩 드리프트(시간에 따라 변하는 헤딩 오차)는 보정하지 않는다. `HEADOFF`는 상수라 드리프트를 못 따라가고, 모퉁이 맞춤은 위치만 옮긴다.
 - 노드 병합은 PDR 좌표 기준이라서, 드리프트가 크면 실제로는 다른 지점인데 같은 노드로 합쳐질 수 있다. `MERGE_RADIUS_M`을 실험으로 조정해야 한다.
 - 시뮬레이션은 사용자가 진동을 그대로 따라간다고 가정한 논리 검증이다. 실제 복귀 성공률은 필드 테스트로 측정해야 한다.

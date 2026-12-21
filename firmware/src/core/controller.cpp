@@ -103,7 +103,9 @@ void Controller::onStep(float h, uint32_t now) {
 }
 
 // =============================== 미션 ===============================
-void Controller::startMission() {
+void Controller::startMission(uint32_t now) {
+  // 테스트 중 START(스위치·버튼 포함): 대시보드 수집기가 BEGIN 상태로 남지 않게 중단 표시를 붙여 끝낸다
+  if (testOn_) logf("TESTLOG,END,%s,%lu,ABORTED", testId_, (unsigned long)now);
   motorTest_ = false;
   belt_.allOff();
   guideDir_ = 255;
@@ -178,7 +180,7 @@ void Controller::handleBlocked(const char* why) {
 // =============================== 버튼 ===============================
 void Controller::onButtonShort(uint32_t now) {
   switch (phase_) {
-    case Phase::IDLE:      startMission(); break;
+    case Phase::IDLE:      startMission(now); break;
     case Phase::RECORDING: startReturn(now); break;
     default:               cancelReturn(); break;
   }
@@ -230,7 +232,7 @@ void Controller::onCommand(const char* line, uint32_t now) {
     logf("STEPLEN <m> | HEADOFF <deg> | CAL | CAL RESET   (보폭/헤딩 보정, 재부팅 후 유지)");
   }
   // ---- 미션 ----
-  else if (eq(c, "START"))  startMission();
+  else if (eq(c, "START"))  startMission(now);
   else if (eq(c, "RETURN")) startReturn(now);
   else if (eq(c, "CANCEL")) cancelReturn();
   else if (eq(c, "MARK")) {
@@ -254,7 +256,8 @@ void Controller::onCommand(const char* line, uint32_t now) {
   // ---- 책상 위 시뮬레이션 (센서 없이 알고리즘 확인용) ----
   else if (eq(c, "SIM") && n >= 2) {
     const char* s = tok[1];
-    if (eq(s, "STEP")) { int k = (int)num(3, 1); for (int i = 0; i < k; i++) onStep((float)num(2, heading_), now); }
+    // 헤딩을 안 주면 지금 헤딩. heading_에는 오프셋이 이미 들어 있으니 빼고 넘긴다(onStep이 다시 더함)
+    if (eq(s, "STEP")) { int k = (int)num(3, 1); for (int i = 0; i < k; i++) onStep((float)num(2, wrap360(heading_ - headOff_)), now); }
     else if (eq(s, "HEAD")) onHeading((float)num(2, 0));
   }
   // ---- PDR 백트래킹 자가 테스트 (센서/모터 불필요, 현재 미션에 영향 없음) ----
@@ -277,10 +280,12 @@ void Controller::onCommand(const char* line, uint32_t now) {
   }
   // ---- 테스트 로그 / 보정 ----
   else if (eq(c, "TEST") && n >= 2 && eq(tok[1], "BEGIN")) {
-    if (n < 3) logf("ERR,TEST BEGIN <id>"); else testBegin(tok[2], now);
+    if (n < 3) logf("ERR,TEST BEGIN <id>");
+    else if (!calBusy("TEST")) testBegin(tok[2], now);
   }
   else if (eq(c, "TEST") && n >= 2 && eq(tok[1], "END")) testEnd(now);
   else if (eq(c, "STEPLEN") && n >= 2) {
+    if (calBusy("STEPLEN")) return;
     char* e;
     double v = strtod(tok[1], &e);
     if (*e || !(v >= 0.3 && v <= 1.2)) { logf("ERR,STEPLEN 0.3~1.2"); return; }
@@ -289,6 +294,7 @@ void Controller::onCommand(const char* line, uint32_t now) {
     logf("CAL,steplen=%.3f", stepLen_);
   }
   else if (eq(c, "HEADOFF") && n >= 2) {
+    if (calBusy("HEADOFF")) return;
     char* e;
     double v = strtod(tok[1], &e);
     if (*e || !(v >= -180.0 && v <= 180.0)) { logf("ERR,HEADOFF -180~180"); return; }
@@ -297,7 +303,10 @@ void Controller::onCommand(const char* line, uint32_t now) {
     logf("CAL,headoff=%.1f", headOff_);
   }
   else if (eq(c, "CAL")) {
-    if (n >= 2 && eq(tok[1], "RESET")) { stepLen_ = cfg::STEP_LENGTH_M; headOff_ = 0; calChanged(); }
+    if (n >= 2 && eq(tok[1], "RESET")) {
+      if (calBusy("CAL")) return;
+      stepLen_ = cfg::STEP_LENGTH_M; headOff_ = 0; calChanged();
+    }
     logf("CAL,steplen=%.3f,headoff=%.1f", stepLen_, headOff_);
   }
   // ---- 로그 ----
@@ -309,12 +318,32 @@ void Controller::onCommand(const char* line, uint32_t now) {
 }
 
 void Controller::calChanged() {
-  if (calSave_) calSave_(stepLen_, headOff_);
+  if (calSave_ && !calSave_(stepLen_, headOff_)) logf("ERR,CAL save failed - 재부팅 후 이전 값");
 }
 
-// 경로 기록을 START와 같이 초기화하고 테스트 시작 (RECORDING 중이어도 다시 시작)
+// 기록한 경로와 복귀가 같은 보폭·오프셋을 쓰도록, 미션 중에는 보정값 변경과 TEST BEGIN을 막는다.
+// 막는 경우: 복귀 중, 또는 테스트가 아닌 경로 기록 중. 테스트 중(재시작 포함)과 IDLE/ARRIVED/NO_ROUTE는 허용
+bool Controller::calBusy(const char* cmd) {
+  if (phase_ != Phase::RETURNING && !(phase_ == Phase::RECORDING && !testOn_)) return false;
+  logf("ERR,BUSY,%s,%s", cmd, phaseName(phase_));
+  return true;
+}
+
+// 부팅 때 NVS 값을 넣는다. 범위 밖이거나 NaN이면 그 값만 기본값으로
+bool Controller::setCal(float stepLenM, float headOffDeg) {
+  bool okLen = stepLenM >= 0.3f && stepLenM <= 1.2f;
+  bool okOff = headOffDeg >= -180.0f && headOffDeg <= 180.0f;
+  stepLen_ = okLen ? stepLenM : cfg::STEP_LENGTH_M;
+  headOff_ = okOff ? headOffDeg : 0;
+  return okLen && okOff;
+}
+
+// 경로 기록을 START와 같이 초기화하고 테스트 시작 (테스트 중이면 이전 테스트를 중단 표시로 끝내고 다시 시작)
+// 헤딩 분석에 STEP 줄이 필요하므로 TRACK도 켠다
 void Controller::testBegin(const char* id, uint32_t now) {
-  startMission();
+  startMission(now);
+  track_ = true;
+  logf("TRACK,ON");
   strncpy(testId_, id, sizeof(testId_) - 1);
   testId_[sizeof(testId_) - 1] = 0;
   testOn_ = true;
@@ -327,6 +356,11 @@ void Controller::testEnd(uint32_t now) {
        heading_, distM_, stepLen_, headOff_, snapOn_ ? 1 : 0);
   logf("TESTLOG,END,%s,%lu", testId_, (unsigned long)now);
   testOn_ = false;
+  // 테스트 경로로 복귀하지 않게 IDLE로. 이제 보정값을 바꿀 수 있다
+  phase_ = Phase::IDLE;
+  guideDir_ = 255;
+  belt_.setBackground(Signal::NONE);
+  logf("PHASE,IDLE");
 }
 
 void Controller::status() {

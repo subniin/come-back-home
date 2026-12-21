@@ -1,9 +1,11 @@
-/** 걷기 테스트 오차 분석·보정 계산(순수 함수). 수식은 tools/analyze_test/analyze_test.py와 같다. */
+/** 걷기 테스트 오차 분석·보정 계산(순수 함수). 수식 설명은 docs/protocol.md의 보정 절과 firmware/README.md를 본다. */
 import { parseStep } from './lineProtocol.js';
 
 export const STEPLEN_MIN = 0.3;
 export const STEPLEN_MAX = 1.2;
 export const MIN_HEADING_STEPS = 5;
+/** STEP 헤딩 원형 표준편차가 이보다 크면 직선으로 걷지 않은 것으로 보고 HEADOFF를 권장하지 않는다 */
+export const MAX_HEADING_STD = 15;
 
 const rad = (d) => (d * Math.PI) / 180;
 export const wrap180 = (d) => ((((d + 180) % 360) + 360) % 360) - 180;
@@ -35,8 +37,10 @@ function pstdev(v) {
 // ---- 줄 파서 ----
 export function parseTestLog(line) {
   const p = String(line ?? '').trim().split(',');
-  if (p.length !== 4 || p[0] !== 'TESTLOG' || (p[1] !== 'BEGIN' && p[1] !== 'END')) return null;
-  return { kind: p[1], id: p[2], ms: Number(p[3]) };
+  // 5번째 칸 ABORTED: 테스트 중 START 등으로 TESTSUM 없이 끝남
+  const aborted = p.length === 5 && p[1] === 'END' && p[4] === 'ABORTED';
+  if ((p.length !== 4 && !aborted) || p[0] !== 'TESTLOG' || (p[1] !== 'BEGIN' && p[1] !== 'END')) return null;
+  return { kind: p[1], id: p[2], ms: Number(p[3]), aborted };
 }
 
 function parseKv(parts) {
@@ -86,7 +90,7 @@ export function createTestCollector() {
       if (log && log.kind === 'END') {
         const test = cur && cur.id === log.id ? cur : null;
         cur = null;
-        return test ? { event: 'end', test } : null;
+        return test ? { event: 'end', test, aborted: log.aborted } : null;
       }
       if (cur) cur.lines.push(line);
       return null;
@@ -119,6 +123,7 @@ export function analyzeTest(input) {
     const med = median(dts);
     r.gapIntervals = dts.length;
     r.gapOutliers = dts.filter((d) => d > 1.5 * med || d < 0.5 * med).length;
+    if (r.gapOutliers) r.notes.push(`걸음 간격 이상치 ${r.gapOutliers}개(걸음 누락·중복 의심): 이 테스트는 권장값 합산에서 뺍니다`);
   }
   if (steps.length) r.headingStd = circStd(steps.map((s) => s.heading));
 
@@ -134,12 +139,13 @@ export function analyzeTest(input) {
   const ok = (v) => Number.isFinite(v);
   if (!ok(trueDistanceM) || trueDistanceM <= 0) {
     r.notes.push('실제 걸은 거리 없음: 보폭 권장값을 계산하지 않습니다');
-  } else if (!ok(sum.dist) || sum.dist <= 0 || !ok(sum.steplen)) {
-    r.notes.push('측정 거리 또는 적용 보폭이 없거나 0: 보폭 권장값을 계산하지 않습니다');
+  } else if (!ok(sum.steps) || sum.steps <= 0) {
+    r.notes.push('검출 걸음 수가 없거나 0: 보폭 권장값을 계산하지 않습니다');
   } else {
     r.trueDistance = trueDistanceM;
-    r.distErrPct = ((sum.dist - trueDistanceM) / trueDistanceM) * 100;
-    const v = (sum.steplen * trueDistanceM) / sum.dist;
+    if (ok(sum.dist) && sum.dist > 0) r.distErrPct = ((sum.dist - trueDistanceM) / trueDistanceM) * 100;
+    // 실제 거리 ÷ 검출 걸음 수. 보폭이 일정하면 적용보폭 × 실제/측정과 같고, 테스트 중 보폭이 바뀌어도 맞다
+    const v = trueDistanceM / sum.steps;
     if (v < STEPLEN_MIN || v > STEPLEN_MAX) {
       r.notes.push(`계산된 보폭 ${v.toFixed(3)} m가 펌웨어 허용 범위(${STEPLEN_MIN}~${STEPLEN_MAX}) 밖입니다: 입력을 확인하세요`);
     } else {
@@ -156,6 +162,8 @@ export function analyzeTest(input) {
   if (steps.length) r.headingMean = circMean(steps.map((s) => s.heading));
   if (pathShape !== 'straight') {
     r.notes.push('직선 테스트가 아님: HEADOFF 권장값을 계산하지 않습니다');
+  } else if (r.headingStd > MAX_HEADING_STD) {
+    r.notes.push(`헤딩 표준편차 ${r.headingStd.toFixed(1)}°가 ${MAX_HEADING_STD}°를 넘음(직선이 아니거나 흔들림): HEADOFF 권장값을 계산하지 않습니다`);
   } else if (steps.length < MIN_HEADING_STEPS) {
     r.notes.push(`STEP 줄 ${steps.length}개(최소 ${MIN_HEADING_STEPS}개): HEADOFF 권장값을 계산하지 않습니다. TRACK ON인지 확인하세요`);
   } else {
@@ -176,9 +184,13 @@ export function analyzeTest(input) {
 // ---- 여러 테스트 합산 ----
 /** 거리 가중 평균 보폭, 원형 평균 헤딩 오프셋. 표본이 없으면 값은 null이고 이유를 준다. */
 export function combineTests(results) {
-  const sl = results.filter((r) => r.steplenNew != null);
-  const ho = results.filter((r) => r.headoffNew != null);
-  const out = { steplen: null, steplenStd: null, steplenN: sl.length, headoff: null, headoffStd: null, headoffN: ho.length, notes: [] };
+  // 걸음 간격 이상치가 있는 테스트는 검출이 틀렸을 수 있어 통째로 뺀다
+  const bad = results.filter((r) => r.gapOutliers > 0);
+  const good = results.filter((r) => !(r.gapOutliers > 0));
+  const sl = good.filter((r) => r.steplenNew != null);
+  const ho = good.filter((r) => r.headoffNew != null);
+  const out = { steplen: null, steplenStd: null, steplenN: sl.length, headoff: null, headoffStd: null, headoffN: ho.length, excluded: bad.length, notes: [] };
+  if (bad.length) out.notes.push(`걸음 간격 이상치가 있는 테스트 ${bad.length}개 제외(${bad.map((r) => r.id ?? '?').join(', ')})`);
   if (sl.length) {
     out.steplen = sl.reduce((a, r) => a + r.steplenNew * r.weight, 0) / sl.reduce((a, r) => a + r.weight, 0);
     out.steplenStd = sl.length > 1 ? pstdev(sl.map((r) => r.steplenNew)) : 0;
