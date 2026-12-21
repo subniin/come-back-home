@@ -122,7 +122,8 @@ export function analyzeTest(input) {
     const dts = steps.slice(1).map((s, i) => s.t - steps[i].t);
     const med = median(dts);
     r.gapIntervals = dts.length;
-    r.gapOutliers = dts.filter((d) => d > 1.5 * med || d < 0.5 * med).length;
+    // 중앙값 0(시뮬레이터처럼 여러 걸음이 같은 시각)이면 간격으로 판단할 수 없다
+    r.gapOutliers = med > 0 ? dts.filter((d) => d > 1.5 * med || d < 0.5 * med).length : 0;
     if (r.gapOutliers) r.notes.push(`걸음 간격 이상치 ${r.gapOutliers}개(걸음 누락·중복 의심): 이 테스트는 권장값 합산에서 뺍니다`);
   }
   if (steps.length) r.headingStd = circStd(steps.map((s) => s.heading));

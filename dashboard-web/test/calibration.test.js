@@ -243,3 +243,13 @@ test('simulator refuses calibration mid-mission like the firmware', async () => 
     sim.stop();
   }
 });
+
+test('same-timestamp STEP batches (median gap 0) are not gap outliers', () => {
+  const lines = ['TESTLOG,BEGIN,b1,0'];
+  for (let i = 1; i <= 10; i++) lines.push(`STEP,${i <= 5 ? 50 : 350},0,${(i * 0.7).toFixed(2)},90`);
+  lines.push('TESTSUM,b1,steps=10,x=0,y=7.00,head=90.0,dist=7.00,steplen=0.700,headoff=0.0,snap=0');
+  const r = analyzeTest({ lines, trueDistanceM: 7, trueHeading: 90 });
+  assert.equal(r.gapOutliers, 0);
+  assert.equal(combineTests([r]).excluded, 0);
+  assert.deepEqual(recommendCommands(combineTests([r])), ['STEPLEN 0.700', 'HEADOFF 0.0']);
+});
