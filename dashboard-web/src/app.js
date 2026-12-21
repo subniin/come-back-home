@@ -144,15 +144,20 @@ function drawTimeline(snap) {
   ctx.font = `500 ${fs}px ${FONT}`;
   const x0 = Math.ceil(Math.max(...names.map((n) => ctx.measureText(n).width)) + fs * 1.2);
   const axis = fs * 2;
+  // 빈 기록 안내는 방향 이름 칸과 시간 눈금을 비켜 그래프 영역 가운데에 둔다
+  $('timelineEmpty').style.inset = `0 0 ${axis}px ${x0}px`;
   const span = w - x0 - 4;
   const rowH = (h - axis) / 8;
   const line = css('--line');
   const mut = css('--mut');
   ctx.textBaseline = 'middle';
+  // 눈금 사이가 글자보다 좁으면(첫 글자는 왼쪽 정렬이라 1.5배가 필요) 2초 간격 글자만 쓴다
+  const thin = span / 5 < ctx.measureText('5초 전').width * 1.5 + fs * 0.5;
   for (let i = 0; i <= 5; i++) {
     const x = Math.round(x0 + (span * i) / 5) + 0.5;
     ctx.fillStyle = line;
     ctx.fillRect(x, 0, 1, h - axis);
+    if (thin && i % 2 === 0) continue;
     ctx.fillStyle = mut;
     ctx.textAlign = i === 5 ? 'right' : i ? 'center' : 'left';
     ctx.fillText(i === 5 ? '지금' : `${5 - i}초 전`, i === 5 ? w - 2 : x, h - fs * 0.8);
