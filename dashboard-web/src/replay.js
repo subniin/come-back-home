@@ -163,6 +163,11 @@ export function createSimulator(onLine) {
   let noRouteOnUntil = 0;
   let noRouteOffUntil = 0;
   let confirmUntil = 0;
+  let calStep = 0.7; // STEPLEN 기본값. 시뮬레이터 걸음은 이 보폭으로 전진한다
+  let calHead = 0; // HEADOFF
+  let testId = null;
+  let testSteps = 0;
+  let lastRep = 0;
 
   function emit(line) {
     onLine(line, performance.now());
@@ -401,11 +406,14 @@ export function createSimulator(onLine) {
       if (step) {
         heading = Number(step[1]);
         const n = step[2] ? Number(step[2]) : 1;
+        const rep = calHead ? (((heading + calHead) % 360) + 360) % 360 : heading;
+        lastRep = rep;
         for (let i = 0; i < n; i++) {
-          x += 0.7 * Math.sin((heading * Math.PI) / 180);
-          y += 0.7 * Math.cos((heading * Math.PI) / 180);
+          x += calStep * Math.sin((rep * Math.PI) / 180);
+          y += calStep * Math.cos((rep * Math.PI) / 180);
           path.push({ x, y });
-          emit(`STEP,${tMs},${x.toFixed(2)},${y.toFixed(2)},${heading.toFixed(1)}`);
+          if (testId) testSteps++;
+          emit(`STEP,${tMs},${x.toFixed(2)},${y.toFixed(2)},${rep.toFixed(1)}`);
         }
         if (phase === 'RETURNING') {
           retraceIdx = Math.min(retraceIdx + n, Math.max(0, retrace.length - 1));
@@ -432,6 +440,53 @@ export function createSimulator(onLine) {
       const head = /^SIM\s+HEAD\s+(-?\d+(?:\.\d+)?)$/i.exec(c);
       if (head) {
         heading = Number(head[1]);
+        return;
+      }
+      // 보정·테스트 명령. 펌웨어와 같은 응답 줄을 만든다
+      const tb = /^TEST\s+BEGIN\s+(\S+)$/i.exec(c);
+      if (tb) {
+        this.command('START');
+        testId = tb[1];
+        testSteps = 0;
+        emit(`TESTLOG,BEGIN,${testId},${tMs}`);
+        return;
+      }
+      if (/^TEST\s+END$/i.test(c)) {
+        if (!testId) {
+          emit('ERR,TEST BEGIN 먼저');
+          return;
+        }
+        emit(`TESTSUM,${testId},steps=${testSteps},x=${x.toFixed(2)},y=${y.toFixed(2)},head=${lastRep.toFixed(1)},dist=${(testSteps * calStep).toFixed(2)},steplen=${calStep.toFixed(3)},headoff=${calHead.toFixed(1)},snap=0`);
+        emit(`TESTLOG,END,${testId},${tMs}`);
+        testId = null;
+        return;
+      }
+      const sl = /^STEPLEN\s+(\S+)$/i.exec(c);
+      if (sl) {
+        const v = Number(sl[1]);
+        if (!(v >= 0.3 && v <= 1.2)) emit('ERR,STEPLEN 0.3~1.2');
+        else {
+          calStep = v;
+          emit(`CAL,steplen=${calStep.toFixed(3)}`);
+        }
+        return;
+      }
+      const ho = /^HEADOFF\s+(\S+)$/i.exec(c);
+      if (ho) {
+        const v = Number(ho[1]);
+        if (!(v >= -180 && v <= 180)) emit('ERR,HEADOFF -180~180');
+        else {
+          calHead = v;
+          emit(`CAL,headoff=${calHead.toFixed(1)}`);
+        }
+        return;
+      }
+      if (/^CAL(\s+RESET)?$/i.test(c)) {
+        if (/RESET/i.test(c)) {
+          calStep = 0.7;
+          calHead = 0;
+        }
+        emit(`CAL,steplen=${calStep.toFixed(3)},headoff=${calHead.toFixed(1)}`);
         return;
       }
       emit(`ERR,unknown command: ${c}`);

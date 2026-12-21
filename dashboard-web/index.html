@@ -117,6 +117,57 @@
       </div>
     </section>
 
+    <details class="dev cal more" id="calPanel">
+      <summary>보정 · 걸음 오차 분석</summary>
+      <div class="dev-body">
+        <section>
+          <h3>1. 테스트 걷기</h3>
+          <div class="row">
+            <label>테스트 이름 <input id="calTestId" type="text" value="t1" maxlength="16" pattern="[A-Za-z0-9_-]+" autocomplete="off"></label>
+            <button type="button" id="btnTestBegin" class="btn small">테스트 시작</button>
+            <button type="button" id="btnTestEnd" class="btn small">테스트 종료</button>
+          </div>
+          <p id="calTestState" class="muted">테스트 전. 시작을 누르면 펌웨어 경로 기록이 새로 시작됩니다.</p>
+          <h3>2. 실제 값 입력</h3>
+          <div class="row">
+            <label>실제 걸은 거리(m) <input id="calTrueDist" type="number" min="0" step="0.01" inputmode="decimal"></label>
+            <label>경로 <select id="calShape"><option value="straight">직선</option><option value="other">직선 아님</option></select></label>
+          </div>
+          <div class="row">
+            <label>실제 종점 x(m, 동쪽) <input id="calTrueX" type="number" step="0.01" inputmode="decimal"></label>
+            <label>실제 종점 y(m, 북쪽) <input id="calTrueY" type="number" step="0.01" inputmode="decimal"></label>
+            <label>실제 진행 방향(°, 북 0 시계) <input id="calTrueHead" type="number" step="0.1" inputmode="decimal"></label>
+          </div>
+          <p class="muted">출발점이 원점입니다. 종점 x·y를 넣으면 진행 방향은 거기서 계산하고, 종점이 없으면 방향 칸을 씁니다.</p>
+        </section>
+        <section>
+          <h3>3. 분석 결과</h3>
+          <dl id="calResult" class="cal-result"></dl>
+          <ul id="calNotes" class="cal-notes"></ul>
+          <div class="row"><button type="button" id="btnCalSave" class="btn small" disabled>이력에 저장</button></div>
+        </section>
+        <section>
+          <h3>4. 권장 보정과 적용</h3>
+          <p id="calRec" class="cal-rec muted">계산된 권장값이 없습니다.</p>
+          <div class="row"><button type="button" id="btnCalApply" class="btn small primary" disabled>적용</button></div>
+          <p id="calCur" class="muted">현재 펌웨어 값: 모름</p>
+          <div class="row">
+            <button type="button" class="btn small" data-cmd="CAL">현재 값 읽기(CAL)</button>
+            <button type="button" class="btn small" data-cmd="CAL RESET">초기화(CAL RESET)</button>
+          </div>
+        </section>
+        <section>
+          <h3>테스트 이력 <span class="sub">체크한 테스트를 합산해 권장값을 만듭니다</span></h3>
+          <ul id="calHistory" class="cal-history"></ul>
+          <div class="row">
+            <button type="button" id="btnCalCopy" class="btn small">JSON 복사</button>
+            <button type="button" id="btnCalClear" class="btn small">이력 지우기</button>
+          </div>
+          <textarea id="calJson" class="cal-json hidden" readonly rows="6" aria-label="이력 JSON"></textarea>
+        </section>
+      </div>
+    </details>
+
     <details class="dev more">
       <summary>개발 · 점검 도구</summary>
       <div class="dev-body">

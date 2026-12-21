@@ -25,7 +25,7 @@ HAP(모터 출력 보고)가 있는 펌웨어가 필요합니다. 없으면 화�
 ## 화면
 
 - 첫 화면: 지시문, 3D 벨트, 지나온 경로, 단계와 조작(시작, 복귀, 차단, 취소). 머리 막대에 데이터 출처(LIVE, REPLAY, SIM 녹화, 출처 불명, SIM, 연결 안 됨)가 늘 보입니다.
-- 스크롤 아래: 최근 5초, 모터 8개 목록, 작동 원리, 개발·점검 도구(모터 하나씩 시험, SIM STEP/HEAD, 녹화 저장·재생, 카메라 지연 입력, 수신 로그).
+- 스크롤 아래: 최근 5초, 모터 8개 목록, 작동 원리, 보정 · 걸음 오차 분석 패널(테스트 시작·종료, 실제 값 입력, 분석 결과, `STEPLEN`/`HEADOFF` 적용, 이력·JSON 복사; 사용법은 `docs/protocol.md` §3.3), 개발·점검 도구(모터 하나씩 시험, SIM STEP/HEAD, 녹화 저장·재생, 카메라 지연 입력, 수신 로그).
 - 큰 화면: 첫 화면만 남기고 스크롤을 막습니다. 모든 폭에서 켜고 끌 수 있습니다.
 
 빨간 점등은 벨트가 보고한 HAP만 근거로 합니다. 연결이 끊기거나 2.5초 동안 보고가 없으면 즉시 꺼지고, 잔광은 OFF 보고 뒤 150ms입니다. HAP는 GPIO 출력의 증거이지 실제 진동의 증거가 아닙니다.
@@ -38,8 +38,10 @@ src/
   app.js          화면 연결(가져온 원본을 D 화면에 맞게 고침)
   belt3d.js       3D 벨트(새로 씀): GLB 로드, HAP 반영, 꼬리표, 끌어서 돌리기
   headline.js     복귀 중 큰 제목을 GUIDE 방향으로 고정(새로 씀)
+  calibration.js  걸음 오차 분석·보정 계산(순수 함수)
+  calPanel.js     보정 패널 화면 연결, 이력(localStorage)
   store.js ble.js replay.js lineProtocol.js banner.js   원본 그대로 (copy.js는 부제 문구 두 개만 줄임)
-test/             node --test (원본 39개 + headline 1개 + gradient 15개)
+test/             node --test (원본 39개 + headline 1개 + gradient 15개 + calibration 10개)
 assets/belt.glb   벨트 모델(2.0MB, KHR_mesh_quantization)
 tex/              니트·능직 질감, 바닥 그림자
 model/            build_d.py(Blender 4.5), kit.py, run.sh

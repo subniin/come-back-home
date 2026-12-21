@@ -1,0 +1,213 @@
+import { analyzeTest, combineTests, createTestCollector, parseCal, recommendCommands } from './calibration.js';
+
+const KEY = 'cbh.calibration.history.v1';
+const MAX_HISTORY = 30;
+const MAX_LINES = 400;
+const ID_RE = /^[A-Za-z0-9_-]{1,16}$/;
+
+function loadHistory() {
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY) || '[]');
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveHistory(list) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(list));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const num = (el) => (el.value.trim() === '' ? null : Number(el.value));
+const f = (v, d, unit = '') => (v == null || !Number.isFinite(v) ? '-' : `${v.toFixed(d)}${unit}`);
+
+/** 보정 패널. 이미 받은 줄(ingest)과 명령 전송(send)만 쓰고 BLE 연결부는 건드리지 않는다. */
+export function createCalPanel({ $, send, warn }) {
+  const collector = createTestCollector();
+  let history = loadHistory();
+  let cur = null; // { id, lines, saved }
+  let cal = null; // 펌웨어가 알려 준 { steplen, headoff }
+  let preview = null;
+
+  function inputs() {
+    return {
+      trueDistanceM: num($('calTrueDist')),
+      trueEndX: num($('calTrueX')),
+      trueEndY: num($('calTrueY')),
+      trueHeading: num($('calTrueHead')),
+      pathShape: $('calShape').value,
+    };
+  }
+
+  function analyzeCur() {
+    return cur ? analyzeTest({ lines: cur.lines, ...inputs() }) : null;
+  }
+
+  function setList(el, items) {
+    el.replaceChildren(...items);
+  }
+
+  function render() {
+    const r = analyzeCur();
+    const rows = r && r.id != null ? [
+      ['테스트', r.id],
+      ['걸음(STEP 줄)', `${r.steps}개`],
+      ['적용 중 값', r.applied ? `보폭 ${f(r.applied.steplen, 3, ' m')} · 헤딩 ${f(r.applied.headoff, 1, '°')}` : '-'],
+      ['측정 거리 / 실제', `${f(r.measuredDist, 2, ' m')} / ${f(r.trueDistance, 2, ' m')}`],
+      ['거리 오차', f(r.distErrPct, 1, ' %')],
+      ['종점 오차', f(r.endErrM, 2, ' m')],
+      ['헤딩 평균 · 표준편차', `${f(r.headingMean, 1, '°')} · ${f(r.headingStd, 1, '°')}`],
+      ['헤딩 오프셋 오차', f(r.headingOffsetErr, 1, '°')],
+      ['걸음 간격 이상치', r.gapIntervals ? `${r.gapOutliers} / ${r.gapIntervals}` : '-'],
+      ['이 테스트의 권장', `${r.steplenNew != null ? `STEPLEN ${r.steplenNew.toFixed(3)}` : 'STEPLEN 계산 불가'} · ${r.headoffNew != null ? `HEADOFF ${r.headoffNew.toFixed(1)}` : 'HEADOFF 계산 불가'}`],
+    ] : [];
+    setList($('calResult'), rows.flatMap(([k, v]) => {
+      const dt = document.createElement('dt');
+      const dd = document.createElement('dd');
+      dt.textContent = k;
+      dd.textContent = v;
+      return [dt, dd];
+    }));
+    setList($('calNotes'), (r ? r.notes : []).map((n) => {
+      const li = document.createElement('li');
+      li.textContent = n;
+      return li;
+    }));
+    $('btnCalSave').disabled = !(r && r.id != null && !cur.saved);
+
+    // 권장값: 체크한 이력 + 아직 저장하지 않은 지금 테스트
+    const used = history.filter((h) => h.use).map((h) => h.result);
+    if (r && r.id != null && !cur.saved) used.push(r);
+    const combined = combineTests(used);
+    const cmds = recommendCommands(combined);
+    preview = cmds;
+    const rec = $('calRec');
+    rec.classList.toggle('ready', cmds.length > 0);
+    rec.textContent = cmds.length
+      ? `${cmds.join('  ·  ')}  (보폭 n=${combined.steplenN}${combined.steplenStd != null ? `, 표준편차 ${combined.steplenStd.toFixed(3)}` : ''}; 헤딩 n=${combined.headoffN}${combined.headoffStd != null ? `, 표준편차 ${combined.headoffStd.toFixed(1)}°` : ''})`
+      : `계산된 권장값이 없습니다. ${used.length ? combined.notes.join(' / ') : '테스트를 끝내고 실제 값을 입력하세요.'}`;
+    $('calCur').textContent = cal
+      ? `현재 펌웨어 값: 보폭 ${f(cal.steplen, 3, ' m')} · 헤딩 오프셋 ${f(cal.headoff, 1, '°')}`
+      : '현재 펌웨어 값: 모름 (현재 값 읽기를 누르세요)';
+
+    setList($('calHistory'), history.map((h, i) => {
+      const li = document.createElement('li');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = !!h.use;
+      box.setAttribute('aria-label', `${h.id} 합산에 포함`);
+      box.onchange = () => {
+        h.use = box.checked;
+        saveHistory(history);
+        render();
+      };
+      const t = document.createElement('span');
+      const hr = h.result;
+      t.textContent = `${h.id} · ${h.savedAt.slice(5, 16).replace('T', ' ')} · 거리오차 ${f(hr.distErrPct, 1, '%')} · 종점 ${f(hr.endErrM, 2, 'm')} · 보폭 ${f(hr.steplenNew, 3)} · 헤딩 ${f(hr.headoffNew, 1, '°')}`;
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'btn small';
+      del.textContent = '삭제';
+      del.onclick = () => {
+        history.splice(i, 1);
+        saveHistory(history);
+        render();
+      };
+      li.append(box, t, del);
+      return li;
+    }));
+    $('calJson').value = JSON.stringify(history, null, 2);
+  }
+
+  function setState(text) {
+    $('calTestState').textContent = text;
+  }
+
+  return {
+    /** 받은 줄 하나. 시작·끝 이벤트와 CAL 값을 챙긴다. */
+    ingest(line) {
+      const calv = parseCal(line);
+      if (calv) {
+        cal = { ...(cal || { steplen: null, headoff: null }), ...calv };
+        render();
+        return;
+      }
+      const ev = collector.feed(line);
+      if (!ev) return;
+      if (ev.event === 'begin') {
+        cur = null;
+        setState(`테스트 "${ev.id}" 진행 중. 걷고 나서 테스트 종료를 누르세요.`);
+      } else {
+        cur = { id: ev.test.id, lines: ev.test.lines, saved: false };
+        const sum = ev.test.lines.some((l) => l.startsWith('TESTSUM,'));
+        setState(sum ? `테스트 "${ev.test.id}" 끝. 실제 값을 입력하면 분석합니다.` : `테스트 "${ev.test.id}" 끝났지만 TESTSUM이 없습니다.`);
+      }
+      render();
+    },
+    reset() {
+      collector.reset();
+      setState('테스트 전. 시작을 누르면 펌웨어 경로 기록이 새로 시작됩니다.');
+    },
+    render,
+    setAvailable(can) {
+      $('btnTestBegin').disabled = !can;
+      $('btnTestEnd').disabled = !can;
+      $('btnCalApply').disabled = !can || !(preview && preview.length);
+    },
+    init() {
+      $('btnTestBegin').onclick = () => {
+        const id = $('calTestId').value.trim();
+        if (!ID_RE.test(id)) {
+          warn('테스트 이름은 영문·숫자·-·_ 16자 이하로 쓰세요');
+          return;
+        }
+        send(`TEST BEGIN ${id}`);
+      };
+      $('btnTestEnd').onclick = () => send('TEST END');
+      for (const id of ['calTrueDist', 'calTrueX', 'calTrueY', 'calTrueHead', 'calShape']) $(id).oninput = render;
+      $('btnCalSave').onclick = () => {
+        const r = analyzeCur();
+        if (!r || r.id == null || cur.saved) return;
+        history.push({
+          id: r.id,
+          savedAt: new Date().toISOString(),
+          use: true,
+          input: inputs(),
+          lines: cur.lines.slice(0, MAX_LINES),
+          result: r,
+        });
+        if (history.length > MAX_HISTORY) history.shift();
+        cur.saved = true;
+        if (!saveHistory(history)) warn('브라우저 저장소에 쓰지 못했습니다. 이력은 이 화면에만 남습니다');
+        render();
+      };
+      $('btnCalApply').onclick = async () => {
+        for (const cmd of preview || []) await send(cmd);
+        send('CAL');
+      };
+      $('btnCalClear').onclick = () => {
+        history = [];
+        saveHistory(history);
+        render();
+      };
+      $('btnCalCopy').onclick = async () => {
+        const text = JSON.stringify(history, null, 2);
+        try {
+          await navigator.clipboard.writeText(text);
+          warn('이력 JSON을 복사했습니다');
+        } catch {
+          // 클립보드를 쓸 수 없으면 글상자를 펼쳐 직접 복사하게 한다
+          $('calJson').classList.remove('hidden');
+          $('calJson').select();
+          warn('자동 복사가 막혔습니다. 아래 글상자에서 직접 복사하세요');
+        }
+      };
+      render();
+    },
+  };
+}

@@ -1,5 +1,6 @@
 import { createBanner } from './banner.js';
 import { createBleLink } from './ble.js';
+import { createCalPanel } from './calPanel.js';
 import { createBelt3d, STAGE_NAMES } from './belt3d.js';
 import { freshness, PHASE_LABEL } from './copy.js';
 import { guideDir, headline } from './headline.js';
@@ -10,6 +11,7 @@ const $ = (id) => document.getElementById(id);
 const store = createStore();
 const recorder = createRecorder();
 const banner = createBanner();
+let cal; // 보정 패널. 아래에서 만든다
 
 let player = null;
 let sim = null;
@@ -37,6 +39,7 @@ const ble = createBleLink({
     if (store.state.mode !== 'live') return;
     recorder.add(line, recvAt);
     store.onLine(line, recvAt);
+    cal.ingest(line);
   },
   onStatus(text) {
     lastBleStatus = text;
@@ -65,6 +68,7 @@ const ble = createBleLink({
 function setMode(mode) {
   store.setMode(mode);
   store.resetSession();
+  cal.reset();
   recorder.reset();
   if (mode === 'live' || mode === 'sim') recorder.setSource(mode);
 }
@@ -76,6 +80,7 @@ function feedFrom(source) {
     const now = performance.now();
     if (source === 'sim') recorder.add(line, now);
     store.onLine(line, now);
+    cal.ingest(line);
   };
 }
 
@@ -104,6 +109,9 @@ async function sendCommand(cmd) {
 function warn(text) {
   banner.flash(text, performance.now());
 }
+
+cal = createCalPanel({ $, send: sendCommand, warn });
+cal.init();
 
 // ---- 캔버스 ----
 function prepCanvas(canvas) {
@@ -350,6 +358,7 @@ function render() {
   // 조작 단추: 사용할 수 없을 땐 이유를 보여 준다
   const can = commandsAvailable();
   document.querySelectorAll('[data-cmd]').forEach((b) => { if (b.disabled === can) b.disabled = !can; });
+  cal.setAvailable(can);
   setText('dockHint', can ? '' : '벨트를 연결하거나 시뮬레이션을 시작하면 쓸 수 있어요');
   // 지금 상태에서 쓸 수 있는 단추만 보인다
   const live = mode === 'live';

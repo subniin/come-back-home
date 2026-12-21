@@ -489,3 +489,17 @@ body::before {
   .btn { transition: background-color 160ms ease; }
   .btn:active:not(:disabled) { transform: none; }
 }
+
+/* ---- 보정 패널(개발 도구 안): 같은 .dev 입력·버튼 규칙을 쓰고, 목록·결과표만 더한다 ---- */
+.cal select, .cal textarea { font: inherit; font-size: max(16px, 1rem); border-radius: 0.5rem; border: 1px solid var(--line2); background: var(--surface); color: var(--ink); }
+.cal select { padding: 0.35rem 0.5rem; min-height: 2.25rem; }
+.cal input[type="text"] { width: 8rem; }
+.cal input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
+.cal-result { display: grid; grid-template-columns: max-content 1fr; gap: 0.2rem 1rem; margin-bottom: 0.6rem; }
+.cal-result dt { color: var(--mut); }
+.cal-notes { margin: 0 0 0.6rem 1.1rem; color: var(--pend); font-size: 0.9375rem; }
+.cal-rec { font-size: 1.0625rem; margin-bottom: 0.6rem; }
+.cal-rec.ready { color: var(--ink); }
+.cal-history { list-style: none; padding: 0; display: grid; gap: 0.4rem; margin-bottom: 0.6rem; font-size: 0.9375rem; color: var(--mut); }
+.cal-history li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.cal-json { width: 100%; padding: 0.5rem; font: 0.75rem/1.4 ui-monospace, Consolas, monospace; }
