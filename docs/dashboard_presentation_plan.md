@@ -65,7 +65,7 @@ java -ea -cp out com.comebackhome.app.core.HeadingTest         # ALL PASSED
 |---|---|---|---|---|---|---|---|---|
 | 위치 | 정면 | 오른앞 | 오른쪽 | 오른뒤 | 뒤 | 왼뒤 | 왼쪽 | 왼앞 |
 | 각도(몸 기준, 시계방향) | 0° | 45° | 90° | 135° | 180° | 225° | 270° | 315° |
-| ESP32 GPIO | 32 | 13 | 27 | 14 | 26 | 33 | 25 | 23 |
+| ESP32 GPIO | 27 | 14 | 25 | 33 | 26 | 13 | 32 | 23 |
 
 - 근거: `docs/haptic_spec.md` 2절, `firmware/src/main.cpp` `MOTOR_PINS`, `core/config.h` `MOTOR_COUNT = 8`. 문서와 코드가 일치한다.
 - 각 모터 핀에 **작동 확인용 LED가 같이 연결**돼 있다(`main.cpp` 주석). LED는 GPIO 출력 상태를 보여 줄 뿐, 모터가 돌았다는 증거가 아니다.
