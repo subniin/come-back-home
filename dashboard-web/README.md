@@ -42,9 +42,9 @@ src/
   calPanel.js     보정 패널 화면 연결, 이력(localStorage)
   store.js ble.js replay.js lineProtocol.js banner.js   원본 그대로 (copy.js는 부제 문구 두 개만 줄임)
 test/             node --test (원본 39개 + headline 1개 + gradient 15개 + calibration 10개)
-assets/belt.glb   벨트 모델(2.0MB, KHR_mesh_quantization)
-tex/              니트·능직 질감, 바닥 그림자
-model/            build_d.py(Blender 4.5), kit.py, run.sh
+assets/belt.glb   벨트 모델(2.8MB, KHR_mesh_quantization)
+tex/              웨빙·메시·테이프·플라스틱 질감(model/tex.py), 바닥 그림자
+model/            tex.py(질감, numpy·Pillow), build_d.py(Blender 4.5), kit.py, run.sh
 vendor/           three.js r170, GLTFLoader, BufferGeometryUtils (MIT, THREE-LICENSE.txt)
 fonts/            Pretendard 가변 부분 글꼴 (OFL, PRETENDARD-LICENSE.txt)
 tools/            check.py(크기별 점검, 고아 글자 포함), flow.py(시나리오), dirs.py(DIR 0~7 보이는 정도), fit.py(큰 글꼴·확대·짧은 화면), fps.py(프레임) — 개발용, Playwright 필요
@@ -56,5 +56,5 @@ tools/            check.py(크기별 점검, 고아 글자 포함), flow.py(시�
 node --test
 python tools/check.py <출력 폴더>          # 11개 크기, 일반·큰 화면, 가림 검사
 python tools/flow.py <출력 폴더>           # DIR 0~7, 단계 전환, 녹화·재생, 큰 글꼴, 좁은 폭, 터치 끌기
-sh model/run.sh                            # 모델 다시 만들기(Blender, npx gltfpack)
+sh model/run.sh                            # 모델 다시 만들기(Python, Blender, npx gltfpack)
 ```
