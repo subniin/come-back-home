@@ -54,7 +54,7 @@ vec3 CustomToneMapping( vec3 color ) {
 
 /** 재질 이름 -> 색과 성질. 무광 나일론, 반광 플라스틱, 실리콘, 아노다이징 금속을 거칠기와 반사로 구분한다. */
 const LOOK = {
-  band: { c: 0x989ba0, t: 'web', ns: 1, roughness: 0.82, sheen: 0.35, sheenRoughness: 0.5, sheenColor: 0xaab0b8, spill: true },
+  band: { c: 0x989ba0, t: 'web', ns: 1, roughness: 0.82, sheen: 0.35, sheenRoughness: 0.5, sheenColor: 0xb0b0b0, spill: true },
   lining: { c: 0x7c7f84, t: 'mesh', ns: 0.8, roughness: 0.95, spill: true },
   edge: { c: 0x55585c, t: 'tape', ns: 0.7, roughness: 0.75, spill: true },
   thread: { c: 0x909397, roughness: 0.7, spill: true },
@@ -137,7 +137,7 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
   sun.shadow.radius = 0.14;
   scene.add(sun, sun.target);
   // 가장자리 빛: 짙은 바탕에서 띠 윗단이 묻히지 않게
-  const rim = new THREE.DirectionalLight(0xd3deee, 1.1);
+  const rim = new THREE.DirectionalLight(0xf4f2ef, 1.1);
   rim.position.set(0.5, 0.6, -1.2);
   scene.add(rim);
 
@@ -353,7 +353,7 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
       if (mt) {
         const k = +mt[2];
         o.material = cache[raw] ??= make(mt[1], vc);
-        // 몸체(바깥 렌즈)는 모터 색을 그대로, 안쪽 패드는 옅게만 칠한다(안쪽이 밝으면 벨트 구멍 안에 빨간 번짐이 떠 보인다)
+        // 몸체(바깥 하우징)는 모터 색을 그대로, 안쪽 패드는 옅게만 칠한다(안쪽이 밝으면 벨트 구멍 안에 빨간 번짐이 떠 보인다)
         if (mt[1] === 'pod' && !motors[k].body.includes(o.material)) motors[k].body.push(o.material);
         if (mt[1] === 'puck' && !motors[k].puck.includes(o.material)) motors[k].puck.push(o.material);
         if (mt[1] === 'led') motors[k].led = o.material;
