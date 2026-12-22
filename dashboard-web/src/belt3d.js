@@ -14,7 +14,7 @@ const FIT_MARGIN = 10;
 
 const RED = new THREE.Color(0xff2a17);
 const HOT = new THREE.Color(0xffe3d6);
-const STALE = new THREE.Color(0x4a4d52);
+const STALE = new THREE.Color(0x2e3034);
 // 약한 모터: 채도를 낮춘 어두운 적갈색. 밝은 빨강·발광·빛무리는 목표(강한) 모터만 쓴다
 const WEAK = new THREE.Color(0x6a3c3e);
 const PENDING = 0xf2b53a;
@@ -41,40 +41,76 @@ if (!THREE.ShaderChunk.shadowmap_pars_fragment.includes('float pcss(')) {
     .replace('#if defined( SHADOWMAP_TYPE_PCF )', '#if defined( SHADOWMAP_TYPE_PCF )\nshadow = pcss( shadowMap, shadowCoord.xyz, shadowRadius );\n#elif defined( NEVER_ )');
 }
 
-/** 재질 이름 -> 어두운 화면용 색과 성질. 띠는 중간 회색 니트라 짙은 바탕에서 윤곽이 산다. */
+/* NeutralToneMapping은 어두운 색에서 바닥값을 빼서 회색 부품이 검정·남색으로 죽는다. 밝은 쪽만 같은 식으로 누르고 어두운 쪽은 그대로 둔다. */
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', `
+vec3 CustomToneMapping( vec3 color ) {
+  color *= toneMappingExposure;
+  float p = max(color.r, max(color.g, color.b));
+  if (p < .76) return color;
+  float n = 1. - .0576 / (p + .24 - .76);
+  color *= n / p;
+  return mix(vec3(n), color, 1. / (.15 * (p - n) + 1.));
+}`);
+
+/** 재질 이름 -> 색과 성질. 무광 나일론, 반광 플라스틱, 실리콘, 아노다이징 금속을 거칠기와 반사로 구분한다. */
 const LOOK = {
-  band: { c: 0xa3a6aa, t: 'knit', rep: 2, ns: 0.9, roughness: 0.95, sheen: 0.6, sheenRoughness: 0.6, sheenColor: 0xb8bcc2 },
-  edge: { c: 0x84888d, t: 'twill', rep: 3, roughness: 0.9 },
-  thread: { c: 0xc9ccd0, roughness: 0.8 },
-  pod: { c: 0x383c43, roughness: 0.38, clearcoat: 0.4, clearcoatRoughness: 0.35 },
-  puck: { c: 0x3a3e44, roughness: 0.6 },
-  led: { c: 0x0e1012, roughness: 0.2 },
-  ring: { c: 0xc4c8cd, metalness: 1, roughness: 0.3 },
-  box: { c: 0x383c43, roughness: 0.42, clearcoat: 0.3, clearcoatRoughness: 0.4 },
-  button: { c: 0x9ea3a9, roughness: 0.5 },
-  steel: { c: 0xcfd3d8, metalness: 1, roughness: 0.28 },
-  dark: { c: 0x141619 },
+  band: { c: 0x989ba0, t: 'web', ns: 1, roughness: 0.82, sheen: 0.35, sheenRoughness: 0.5, sheenColor: 0xb0b0b0, spill: true },
+  lining: { c: 0x7c7f84, t: 'mesh', ns: 0.8, roughness: 0.95, spill: true },
+  edge: { c: 0x55585c, t: 'tape', ns: 0.7, roughness: 0.75, spill: true },
+  thread: { c: 0x909397, roughness: 0.7, spill: true },
+  pod: { c: 0x131416, t: 'grain', ns: 0.3, roughness: 0.34, clearcoat: 0.35, clearcoatRoughness: 0.22 },
+  puck: { c: 0x191a1c, roughness: 0.5 },
+  led: { c: 0x111214, roughness: 0.12 },
+  ring: { c: 0x9a9da1, metalness: 1, roughness: 0.32, spill: true },
+  box: { c: 0x1b1c1f, t: 'grain', ns: 0.6, roughness: 0.46, spill: true },
+  button: { c: 0xa9acb0, roughness: 0.5 },
+  buckle: { c: 0x101113, t: 'grain', ns: 0.35, roughness: 0.3, spill: true },
 };
 
+/** 부품을 비추는 가상 스튜디오. 벨트 옆면은 위에서 보면 수평선 아래를 비추므로 아래쪽에도 반사판을 둘러 둔다. */
 function studio(renderer) {
   const s = new THREE.Scene();
   const g = new THREE.SphereGeometry(20, 32, 24);
   const p = g.attributes.position;
   const col = [];
-  const sky = new THREE.Color(0x6d7278), ground = new THREE.Color(0x15171a), c = new THREE.Color();
+  const sky = new THREE.Color(0x73777c), ground = new THREE.Color(0x35373a), c = new THREE.Color();
   for (let i = 0; i < p.count; i++) { c.copy(ground).lerp(sky, THREE.MathUtils.smoothstep(p.getY(i) / 20, -0.35, 0.5)); col.push(c.r, c.g, c.b); }
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   s.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
-  for (const [x, y, z, w, h, k] of [[-6, 9, 4, 9, 6, 5], [8, 6, 2, 5, 8, 2.2], [0, 5, -11, 14, 2.5, 2.4], [0, 4, 12, 12, 2, 1.4]]) {
+  const card = (x, y, z, w, h, k) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(k, k, k), side: THREE.DoubleSide }));
     m.position.set(x, y, z);
     m.lookAt(0, 0, 0);
     s.add(m);
-  }
+  };
+  card(-6, 9, 4, 8, 5, 6); card(8, 6, 2, 4, 7, 2.4); card(0, 5, -11, 14, 2.5, 2.6); card(0, 4, 12, 12, 2, 1.6);
+  // 아래쪽 반사판: 어느 쪽으로 돌려도 하우징 옆면에 밝고 어두운 결이 생긴다
+  for (let i = 0; i < 6; i++) { const a = (i + 0.3) * Math.PI / 3; card(Math.sin(a) * 9, -5.5 - (i % 2) * 2, Math.cos(a) * 9, 5, 2.2, 1.5 - (i % 3) * 0.3); }
   const pm = new THREE.PMREMGenerator(renderer);
-  const t = pm.fromScene(s, 0.02).texture;
+  const t = pm.fromScene(s, 0.015).texture;
   pm.dispose();
   return t;
+}
+
+/** 켜진 모터의 빨간 빛이 옆의 천과 바닥에 번지는 정도. xyz 위치, w 세기. 조명을 8개 늘리는 대신 셰이더에서 더한다. */
+const uMotor = { value: Array.from({ length: 8 }, () => new THREE.Vector4()) };
+const uCanvas = { value: new THREE.Vector2(1, 1) };
+function addSpill(m, floor) {
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uMotor = uMotor;
+    sh.uniforms.uCanvas = uCanvas;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSpill;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvSpill = (modelMatrix * vec4(transformed, 1.)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vSpill;\nuniform vec4 uMotor[8];\nuniform vec2 uCanvas;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        for (int i = 0; i < 8; i++) { vec3 q = vSpill - uMotor[i].xyz; float k = 1. + dot(q, q) / .0005; totalEmissiveRadiance += (diffuseColor.rgb + .03) * vec3(1., .035, .015) * uMotor[i].w / (k * k); }`);
+    // 빛 웅덩이는 캔버스 네모 가장자리에 닿기 전에 사라진다
+    if (floor) sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
+        vec2 e = gl_FragCoord.xy / uCanvas * 2. - 1.;
+        diffuseColor.a = smoothstep(.46, .14, length(vSpill.xz)) * smoothstep(1., .5, length(e));
+        #include <opaque_fragment>`);
+  };
+  m.customProgramCacheKey = () => (floor ? 'spill-floor' : 'spill');
 }
 
 export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7fb0ff } = {}) {
@@ -82,38 +118,43 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
   renderer.setClearColor(0, 0);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.toneMapping = THREE.NeutralToneMapping;
+  renderer.toneMapping = THREE.CustomToneMapping;
   renderer.toneMappingExposure = 1;
   const scene = new THREE.Scene();
   scene.environment = studio(renderer);
-  scene.environmentIntensity = 1.15;
+  scene.environmentIntensity = 0.8;
   const camera = new THREE.PerspectiveCamera(18, 1, 0.05, 20);
 
-  // 열쇠 조명: 왼쪽 위 뒤에서. 그림자는 짧고 부드럽다
-  const sun = new THREE.DirectionalLight(0xffffff, 2.6);
-  sun.position.set(-0.35, 1.5, 0.35);
+  // 열쇠 조명: 왼쪽 위, 보는 사람 쪽에서 비스듬히. 그림자가 오른쪽 뒤로 떨어져 띠의 높이가 읽힌다
+  const sun = new THREE.DirectionalLight(0xfffaf3, 4.4);
+  sun.position.set(-0.75, 1.25, 0.5);
   sun.castShadow = true;
   const sc = sun.shadow.camera;
-  sc.left = sc.bottom = -0.34; sc.right = sc.top = 0.34; sc.near = 0.8; sc.far = 2.4;
+  sc.left = sc.bottom = -0.3; sc.right = sc.top = 0.3; sc.near = 0.8; sc.far = 2.4;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.bias = -0.0006;
   sun.shadow.normalBias = 0.0004;
   sun.shadow.radius = 0.14;
   scene.add(sun, sun.target);
   // 가장자리 빛: 짙은 바탕에서 띠 윗단이 묻히지 않게
-  const rim = new THREE.DirectionalLight(0xc9d6ea, 0.9);
-  rim.position.set(0.4, 0.5, -1.2);
+  const rim = new THREE.DirectionalLight(0xf4f2ef, 1.1);
+  rim.position.set(0.5, 0.6, -1.2);
   scene.add(rim);
 
+  // 바닥: 빛을 실제로 받는 면이라 그림자가 보인다. 바깥으로 갈수록 투명해져 페이지 바탕과 이어진다
   const flat = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-  const floor = new THREE.Mesh(flat, new THREE.ShadowMaterial({ opacity: 0.5 }));
-  floor.scale.set(6, 1, 6);
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x1b1d21, roughness: 0.8, transparent: true, depthWrite: false });
+  addSpill(floorMat, true);
+  const floor = new THREE.Mesh(flat, floorMat);
+  floor.scale.set(1.2, 1, 1.2);
   floor.receiveShadow = true;
   floor.position.y = -0.0004;
+  floor.renderOrder = -2;
   scene.add(floor);
   const aoTex = new THREE.TextureLoader().load(asset('tex/shadow.png'));
   const ao = new THREE.Mesh(flat, new THREE.MeshBasicMaterial({ map: aoTex, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }));
   ao.scale.set(1.2, 1, 1.2);
+  ao.renderOrder = -1;
   scene.add(ao);
 
   // 고리 가운데 안내 화살표: GUIDE 방향(강조색). 빨강이 아니고 HAP와도 무관하다
@@ -281,19 +322,22 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
 
   // ---- 모델 로드 ----
   const texLoader = new THREE.TextureLoader();
-  const tex = (name, kind, rep) => {
-    const t = texLoader.load(asset(`tex/${name}_${kind}.${kind === 'c' ? 'jpg' : 'png'}`));
+  const texCache = {};
+  const tex = (name, kind) => {
+    const key = `${name}_${kind}`;
+    if (texCache[key]) return texCache[key];
+    const t = texLoader.load(asset(`tex/${key}.jpg`));
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(rep, rep);
     t.anisotropy = 8;
     if (kind === 'c') t.colorSpace = THREE.SRGBColorSpace;
-    return t;
+    return (texCache[key] = t);
   };
   const make = (key, vertexColors) => {
-    const { t, rep = 1, ns = 1, c = 0x888888, sheenColor, ...rest } = LOOK[key] || LOOK.pod;
+    const { t, ns = 1, c = 0x888888, sheenColor, spill, ...rest } = LOOK[key] || LOOK.pod;
     const m = new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.6, vertexColors, ...rest });
     if (sheenColor) m.sheenColor = new THREE.Color(sheenColor);
-    if (t) { m.map = tex(t, 'c', rep); m.normalMap = tex(t, 'n', rep); m.normalScale.set(ns, ns); }
+    if (t) { if (t !== 'grain') m.map = tex(t, 'c'); m.normalMap = tex(t, 'n'); m.normalScale.set(ns, ns); }
+    if (spill) addSpill(m, false);
     m.name = key;
     return m;
   };
@@ -309,14 +353,14 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
       if (mt) {
         const k = +mt[2];
         o.material = cache[raw] ??= make(mt[1], vc);
-        // 몸체(바깥 렌즈)는 모터 색을 그대로, 안쪽 패드는 옅게만 칠한다(안쪽이 밝으면 벨트 구멍 안에 빨간 번짐이 떠 보인다)
+        // 몸체(바깥 하우징)는 모터 색을 그대로, 안쪽 패드는 옅게만 칠한다(안쪽이 밝으면 벨트 구멍 안에 빨간 번짐이 떠 보인다)
         if (mt[1] === 'pod' && !motors[k].body.includes(o.material)) motors[k].body.push(o.material);
         if (mt[1] === 'puck' && !motors[k].puck.includes(o.material)) motors[k].puck.push(o.material);
         if (mt[1] === 'led') motors[k].led = o.material;
       } else {
         o.material = cache[`${raw}:${vc}`] ??= make(raw, vc);
       }
-      if (/^(box|boxi|b|button|bk|seam)/.test(o.name) || /^(box|button|steel|dark)$/.test(raw)) occluders.push(o);
+      if (/^(box|boxi|b|button|bk|seam)/.test(o.name) || /^(box|button|buckle)$/.test(raw)) occluders.push(o);
     });
     scene.add(gltf.scene);
     gltf.scene.updateMatrixWorld(true);
@@ -352,6 +396,7 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
     const h = canvas.clientHeight || 320;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w, h, false);
+    renderer.getDrawingBufferSize(uCanvas.value);
     if (!closeView) fit();
     render();
   }
@@ -422,6 +467,7 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
       const warn = t.pending || t.mismatch;
       const lit = t.k > 0 && !t.gray && !wk; // 바닥 빛과 빛무리는 목표(강한) 모터만
       m.pool.visible = m.halo.visible = lit;
+      uMotor.value[i].set(m.center.x, m.center.y, m.center.z, lit ? 5 * t.k : 0);
       if (lit) {
         // 모터 바깥면이 카메라 반대쪽이면(먼 쪽 모터) 띠가 바닥 빛을 가리므로 고리 안쪽 바닥에 둔다
         // face: 1이면 바깥면이 카메라를 향함, 0이면 옆으로 비스듬함, -1이면 반대쪽. 옆일수록 빛을 크게 해 8개가 비슷하게 보이게 한다
