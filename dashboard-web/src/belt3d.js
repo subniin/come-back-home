@@ -11,6 +11,7 @@ export const DEFAULT_PITCH = 40;
 const MIN_PITCH = 14;
 const MAX_PITCH = 80;
 const FIT_MARGIN = 10;
+const ROOMY = 1.3; // 클수록 벨트가 작게 보인다
 
 const RED = new THREE.Color(0xff2a17);
 const HOT = new THREE.Color(0xffe3d6);
@@ -267,8 +268,10 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
       const halfH = (y1 - y0) / 2 + FIT_MARGIN;
       dist *= Math.pow(Math.max(0.05, halfW / (w / 2), halfH / (h / 2)), 0.9);
     }
-    view.dist = dist;
-    camera.setViewOffset(w, h, 0, (ext.y0 + ext.y1) / 2 - h / 2, w, h);
+    // 넓은 화면에서는 꽉 채우지 않고 여백을 둔다. 휴대폰은 이미 작아서 그대로 둔다
+    const roomy = w >= 560 ? ROOMY : 1;
+    view.dist = dist * roomy;
+    camera.setViewOffset(w, h, 0, ((ext.y0 + ext.y1) / 2 - h / 2) / roomy, w, h);
     view.yaw = saved.yaw;
     view.pitch = saved.pitch;
     placeCamera();
