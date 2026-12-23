@@ -97,6 +97,6 @@
   .cmp { gap: 2rem; }
   .cmp table { font-size: 0.875rem; }
   .cmp th, .cmp td { padding-inline: 0.25rem; }
-  .cmp th { white-space: normal; word-break: keep-all; vertical-align: bottom; }
+  .cmp th { white-space: normal; word-break: keep-all; overflow-wrap: normal; vertical-align: bottom; }
   .inputs td:first-child { white-space: normal; }
 }
