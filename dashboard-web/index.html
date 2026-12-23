@@ -34,6 +34,16 @@
 
   <main>
     <section class="hero" id="now" aria-labelledby="nowTitle">
+      <!-- 테스트 로그: 벨트 동작은 바꾸지 않는다(CAL·STATUS 조회만) -->
+      <div class="rec" id="rec">
+        <div class="rec-btns">
+          <button type="button" id="btnLog" class="btn">로그 기록 시작</button>
+          <button type="button" id="btnPoint" class="btn" hidden>지점 통과 1</button>
+          <button type="button" id="btnPointUndo" class="btn small" hidden>지점 1 취소</button>
+        </div>
+        <p class="rec-info"><span id="logStatus">누르면 바로 기록하고, 멈추면 파일로 저장해요</span> <a href="#testlog">테스트 정보·목록</a></p>
+        <div id="logSaved" class="rec-saved" role="status"></div>
+      </div>
       <div class="say">
         <h1 id="nowTitle">연결 안 됨</h1>
         <p id="nowSub">벨트 연결을 누르거나 시뮬레이션을 시작하세요</p>
@@ -88,6 +98,16 @@
       </div>
     </section>
 
+    <section class="more" id="testlog" aria-labelledby="testlogTitle">
+      <h2 id="testlogTitle">테스트 로그</h2>
+      <p class="lead">비워 둬도 기록되고, 끝난 뒤에 채워도 돼요. 이름 대신 별칭을 쓰세요. 로그는 이 기기에만 저장돼요.</p>
+      <h3>이번 테스트 정보</h3>
+      <div id="logForm"></div>
+      <h3>저장한 기록</h3>
+      <p id="logEmpty" class="muted">아직 기록이 없어요.</p>
+      <ol id="logList" class="tlog-list"></ol>
+    </section>
+
     <section class="more" id="log" aria-labelledby="logTitle">
       <h2 id="logTitle">최근 5초</h2>
       <p class="lead">벨트가 보고한 모터 출력을 시간순으로 보여 줘요. 복귀 중에는 가야 할 쪽 모터가 1.2초마다 0.25초 켜져요.</p>
@@ -124,10 +144,10 @@
           <h3>1. 테스트 걷기</h3>
           <div class="row">
             <label>테스트 이름 <input id="calTestId" type="text" value="t1" maxlength="8" pattern="[A-Za-z0-9_-]+" autocomplete="off" title="영문·숫자·-·_ 8자 이하"></label>
-            <button type="button" id="btnTestBegin" class="btn small">테스트 시작</button>
-            <button type="button" id="btnTestEnd" class="btn small">테스트 종료</button>
+            <button type="button" id="btnTestBegin" class="btn small">보정 테스트 시작</button>
+            <button type="button" id="btnTestEnd" class="btn small">보정 테스트 종료</button>
           </div>
-          <p id="calTestState" class="muted">테스트 전. 시작을 누르면 펌웨어 경로 기록이 새로 시작됩니다.</p>
+          <p id="calTestState" class="muted">테스트 전. 시작을 누르면 벨트의 경로 기록이 새로 시작되고, 테스트 로그도 함께 기록됩니다.</p>
           <h3>2. 실제 값 입력</h3>
           <div class="row">
             <label>실제 걸은 거리(m) <input id="calTrueDist" type="number" min="0" step="0.01" inputmode="decimal"></label>
