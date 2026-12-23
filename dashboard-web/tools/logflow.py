@@ -157,6 +157,13 @@ async def wide(b, errs):
         ls = [r['line'] for r in rows if 'line' in r]
         ok('보정 종료 때 자동 저장, TESTSUM·PHASE,IDLE 포함', ls[-1] == 'PHASE,IDLE' and any(l.startswith('TESTSUM') for l in ls), ls[-3:])
         await shot(g, '08-1366-저장됨')
+        # 끝난 직후(저장 대기 0.5초 안) 다시 시작하면 앞 로그는 저장하고 새 로그는 끊기지 않는다
+        await g.click('#btnTestBegin'); await g.wait_for_timeout(60); await g.click('#btnTestEnd'); await g.wait_for_timeout(60)
+        await saving(g, lambda: g.click('#btnTestBegin')); await g.wait_for_timeout(900)
+        ok('곧바로 다시 시작한 보정 테스트가 끊기지 않음', await g.inner_text('#btnLog') == '로그 기록 멈춤')
+        await saving(g, lambda: g.click('#btnTestEnd')); await g.wait_for_timeout(100)
+        for _ in range(2):
+            li = g.locator('#logList li').first; await li.get_by_text('삭제', exact=True).click(); await li.get_by_text('지우기').click()
         await shot(g, '09-1366-목록', '#testlog')
         await g.evaluate("window.__belt.setPhase('RETURNING')"); await g.click('#btnTestBegin'); await g.wait_for_function("btnLog.textContent === '로그 기록 시작'", timeout=8000)
         ok('벨트가 거절하면 로그를 남기지 않음', await g.inner_text('#btnLog') == '로그 기록 시작' and await g.locator('#logList li').count() == 1)
@@ -174,6 +181,11 @@ async def wide(b, errs):
         _, h2, rows2, _ = await saving(g, lambda: g.locator('#logList li').first.locator('.row button').first.click())
         ok('보관본에서 다시 내려받기', rows2 == rows, (len(rows), len(rows2)))
         await g.click('#btnSim'); await g.click('#btnLog'); await g.evaluate("window.__cbh.send('SIM STEP 0 3')")
+        # 보관된 줄이 모자라면 다시 저장할 때 알린다
+        await g.evaluate("""() => new Promise((ok) => { const r = indexedDB.open('cbh.testlog'); r.onsuccess = () => { const t = r.result.transaction('entries', 'readwrite'); const s = t.objectStore('entries');
+          s.getAllKeys().onsuccess = (e) => { for (const k of e.target.result.filter((k) => k[1] > 5000 && k[1] < 5100)) s.delete(k); }; t.oncomplete = ok; }; })""")
+        _, hp, _, _ = await saving(g, lambda: g.locator('#logList li').first.locator('.row button').first.click())
+        ok('모자란 보관본을 알림', hp['storageError'] and '남아 있어요' in (await g.inner_text('#warnBanner') or await g.wait_for_function("warnBanner.textContent") and await g.inner_text('#warnBanner')))
         n, h, _, _ = await saving(g, lambda: g.click('#btnLog')); ok('시뮬레이션 표시', n.endswith('_기타_01_SIM.jsonl') and h['source'] == 'sim', n)
         await ctx.close()
 

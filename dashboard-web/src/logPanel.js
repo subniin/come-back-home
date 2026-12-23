@@ -188,6 +188,7 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
     save(run, entries);
     const row = addRow(run);
     row.querySelector('details').open = true;
+    row.querySelector('details').before(el('p', 'muted', '센싱 폰의 Android/data/com.comebackhome.sensor/files/logs 폴더에서 이 시각의 sensors.csv와 events.csv도 복사하세요.'));
     showSaved(run);
   }
 
@@ -201,9 +202,9 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
   function showSaved(run) {
     const a = el('a', '', '결과 채우기');
     a.href = '#testlog';
-    const p = el('p', '', `저장했어요: ${fileName(run)} `);
+    const p = el('p', '', `저장: ${fileName(run)} `);
     p.append(a);
-    $('logSaved').replaceChildren(p, el('p', 'muted', '센싱 폰의 Android/data/com.comebackhome.sensor/files/logs 폴더에서 이 시각의 sensors.csv와 events.csv도 복사하세요.'));
+    $('logSaved').replaceChildren(p);
   }
 
   // ---- 기록 목록 ----
@@ -218,6 +219,11 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
     const saveBtn = button('', async () => {
       try {
         const entries = last?.id === run.id ? last.entries : await store.entries(run.id);
+        const kept = entries.filter((e) => e.line != null).length;
+        if (kept < run.lines) {
+          run.storageError = true; // 파일 머리말에도 남는다
+          warn(`브라우저에 ${run.lines}줄 중 ${kept}줄만 남아 있어요. 멈출 때 받은 파일을 지우지 마세요`);
+        }
         if (!run.rev) unsaved--;
         save(run, entries);
         update();
@@ -331,7 +337,7 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
       if (line.startsWith('TESTLOG,BEGIN,')) cur.auto = 'running';
       else if (cur.auto === 'running' && line.startsWith('TESTLOG,END,') && !line.endsWith(',ABORTED')) {
         const mine = cur;
-        cur.auto = null;
+        cur.auto = 'ending';
         setTimeout(() => { if (cur === mine) stop(); }, 500); // 바로 뒤따르는 PHASE,IDLE까지 담는다
       } else if (cur.auto === 'waiting' && /^ERR,(BUSY,TEST,|unknown command: TEST)/.test(line)) {
         const { run } = finish(); // 벨트가 테스트를 거절했다. 이유는 보정 패널이 알린다
@@ -353,15 +359,16 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
     render(now, connected) {
       const on = !!cur;
       $('rec').classList.toggle('on', on);
+      $('rec').classList.toggle('note', on || unsaved > 0);
       setText('btnLog', on ? '로그 기록 멈춤' : '로그 기록 시작');
       $('btnPoint').hidden = !on;
       $('btnPointUndo').hidden = !(on && cur.points);
       if (on) {
         setText('btnPoint', `지점 통과 ${cur.points + 1}`);
-        setText('btnPointUndo', `지점 ${cur.points} 취소`);
+        setText('btnPointUndo', `${cur.points} 취소`);
       }
       setText('logStatus', on
-        ? `${clock(now - cur.t0)} · 받은 줄 ${cur.run.lines} · 걸음 ${cur.run.steps}${connected ? '' : ' · 벨트 연결 안 됨'}`
+        ? `${clock(now - cur.t0)} · 받은 줄 ${cur.run.lines} · 걸음 ${cur.run.steps}${connected ? '' : ' · 벨트 연결 안 됨'}${cur.run.storageError ? ' · 보관 안 됨, 화면을 닫지 마세요' : ''}`
         : unsaved > 0 ? `저장하지 않은 기록 ${unsaved}개가 있어요. 아래 목록에서 저장하세요` : '누르면 바로 기록하고, 멈추면 파일로 저장해요');
     },
   };

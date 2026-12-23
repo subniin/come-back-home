@@ -510,7 +510,7 @@ body::before {
 /* ---- 테스트 로그: 버튼은 강조색(다음 조작)과 빨강(보고된 진동)을 쓰지 않고 글자색으로 채워 눈에 띄게 한다 ---- */
 .rec { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0.35rem 1.25rem; padding-top: min(0.75rem, 1.4dvh); }
 .rec-btns { display: flex; flex-wrap: wrap; gap: 0.6rem; }
-#btnLog, #btnPoint { min-height: min(3.25rem, 8dvh); font-size: 1.125rem; font-weight: 700; }
+#btnLog, #btnPoint, #btnPointUndo { min-height: min(3.25rem, 8dvh); font-size: 1.125rem; font-weight: 700; }
 #btnLog { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 #btnLog::before { content: ""; display: inline-block; width: 0.7em; height: 0.7em; margin-right: 0.5em; border-radius: 50%; background: currentColor; }
 .rec.on #btnLog::before { border-radius: 0.1em; }
@@ -540,9 +540,13 @@ body::before {
 .tlog-state { color: var(--pend); font-size: 0.9375rem; }
 .tlog-state:empty { display: none; }
 @media (max-width: 899px), (max-aspect-ratio: 1/1) and (max-width: 1100px) {
-  .rec { grid-template-columns: 1fr; }
-  .rec-btns .btn { flex: 1 1 auto; }
-  #btnLog, #btnPoint { min-height: 3.5rem; }
+  /* 경로 카드가 첫 화면에 남도록 대기 중에는 버튼과 목록 링크 한 줄만 쓴다 */
+  .rec { grid-template-columns: 1fr auto; padding-top: 0.6rem; }
+  .rec.note { grid-template-columns: 1fr; }
+  .rec:not(.note) #logStatus { display: none; }
+  .rec-btns { flex-wrap: nowrap; gap: 0.4rem; }
+  .rec-btns .btn { flex: 1 1 auto; padding-inline: 0.5rem; }
+  #btnLog, #btnPoint, #btnPointUndo { min-height: 3.25rem; }
   .tlog-form { grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
 }
 /* 휴대폰 가로: 버튼과 상태를 한 줄에 두고, 그 높이만큼 벨트를 줄인다 */
@@ -550,4 +554,6 @@ body::before {
   .rec { grid-template-columns: auto 1fr; padding-top: 0.4rem; }
   #btnLog, #btnPoint, #btnPointUndo { flex: none; min-height: 2.75rem; font-size: 1rem; }
   .belt { height: calc(100dvh - var(--top-h) - 8.65rem); min-height: 9rem; }
+  .route-view { min-height: 4rem; }
+  .facts dd.note { display: none; }
 }
