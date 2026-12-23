@@ -89,7 +89,7 @@ function drawMap(snap, pose) {
   const X = (x) => ox + (x - VIEW.x0) * s, Y = (y) => h - oy - (y - VIEW.y0) * s;
   const fs = Math.max(11, Math.min(17, s * 0.55));
   const rect = (r) => g.rect(X(r[0]), Y(r[3]), (r[2] - r[0]) * s, (r[3] - r[1]) * s);
-  const back = eventTime(run, '복귀 시작'), dark = t >= back && t < endTime(run), person = view === 'person' && dark;
+  const back = eventTime(run, '복귀 시작'), dark = t >= back && t < endTime(run), person = personView();
 
   // 벽: 바닥 네모를 두껍게 두른 뒤 바닥을 덮으면 합친 모양의 테두리만 남는다
   const { floor, block } = results.building;
@@ -182,13 +182,16 @@ function frame(now) {
   text('title', say.title); text('sub', say.sub);
   const going = snap.phase === 'RETURNING' && t < endTime(run) && snap.guide;
   text('remain', going && snap.guide.remain != null ? `${snap.guide.remain.toFixed(1)} m` : '-');
-  text('trueDist', `${Math.hypot(pose.x, pose.y).toFixed(1)} m`);
-  text('estErr', `${Math.hypot(pose.x - pose.ex, pose.y - pose.ey).toFixed(1)} m`);
+  const hide = personView(); // 소방관은 진짜 위치를 모른다
+  text('trueDist', hide ? '-' : `${Math.hypot(pose.x, pose.y).toFixed(1)} m`);
+  text('estErr', hide ? '-' : `${Math.hypot(pose.x - pose.ex, pose.y - pose.ey).toFixed(1)} m`);
   text('clock', `${clock(t)} / ${clock(endOf())}`);
   belt.applySnapshot(snap, t, going ? snap.guide.dir : null);
   belt.render(now);
   drawMap(snap, pose);
 }
+
+function personView() { return view === 'person' && t >= eventTime(run, '복귀 시작') && t < endTime(run); }
 
 function tables() {
   $('compare').replaceChildren(...COMPARE.map(([key, title, note]) => {

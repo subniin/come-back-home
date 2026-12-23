@@ -56,11 +56,11 @@ async def play(b, sem, w, h, vid, pick):
         got = await g.evaluate('''() => ({ title: title.textContent, sub: sub.textContent, note: scoreNote.textContent, dist: trueDist.textContent,
           rows: [...document.querySelectorAll('#score tr')].map(r => [...r.querySelectorAll('td')].map(d => +d.textContent)),
           cmp: [...document.querySelectorAll('#compare section')].map(s => [...s.querySelectorAll('tbody tr')].map(r => [...r.children].map(c => c.textContent))),
-          ox: document.documentElement.scrollWidth - innerWidth, evidence: document.querySelector('.badge').textContent.includes('[가정 포함]') })''')
+          ox: document.documentElement.scrollWidth - innerWidth, cut: [...document.querySelectorAll('#compare .scroll')].some(d => d.scrollWidth > d.clientWidth), evidence: document.querySelector('.badge').textContent.includes('[가정 포함]') })''')
         s = lambda k: [v[k]['success'], v[k]['falseArrival'], v[k]['notArrived']]
         want = {'success': '성공', 'falseArrival': '잘못된 도착', 'notArrived': '막힌 길' if run['reason'] == 'blocked' else '미도착'}[run['outcome']]
         checks = {'제목': want in got['title'], '거리': f"{run['distM']:.2f} m" in got['sub'], '표': got['rows'] == [s('before'), s('after')],
-                  '3m': f"{v['after']['within3m']}회" in got['note'], '가로 넘침': got['ox'] <= 0, '가정 표시': got['evidence'],
+                  '3m': f"{v['after']['within3m']}회" in got['note'], '가로 넘침': got['ox'] <= 0, '비교표 잘림': not got['cut'], '가정 표시': got['evidence'],
                   '비교표': got['cmp'] == [[[r['label'], str(r['stats']['success']), str(r['stats']['falseArrival']), str(r['stats']['notArrived']), f"{r['stats']['medianM']:.2f} m", f"{r['stats']['p90M']:.2f} m"] for r in RES['compare'][k]] for k in ('walls', 'sensitivity', 'recognition', 'length', 'snap')]}
         for k, ok in checks.items():
             if not ok: bad.append(f'{name} {k} 다름: {got["title"]} | {got["sub"]} | {got["rows"]} | ox {got["ox"]}')
