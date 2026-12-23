@@ -57,13 +57,12 @@ inline LogReplay replaySensorLog(std::istream& in, std::vector<LogCommand> cmds)
   traceNow() = &tr;
   Controller k;
   StepDetector det;
-  StepHeading head;
+  BeltLoop<Controller> loop{k, {}, 0};
   clockNow() = 0;
   k.begin(onMotor, onLog);
   k.onCommand("TRACK ON", 0);
   double acc = NAN, deg = NAN, rv = NAN, s = 0, c = 0, offset = NAN;
   int aligned = 0;
-  uint32_t seen = 0;
   size_t i = 0, j = 0;
   const double t0 = rows.front().t, end = rows.back().t - t0;
   for (uint32_t t = 0; t / 1000.0 <= end + DT / 1000.0; t += DT) {
@@ -83,18 +82,17 @@ inline LogReplay replaySensorLog(std::istream& in, std::vector<LogCommand> cmds)
       }
     }
     for (; j < cmds.size() && cmds[j].atS <= t / 1000.0; j++) k.onCommand(cmds[j].text.c_str(), t);
-    if (!isnan(acc) && !isnan(deg)) {
+    const bool has = !isnan(acc) && !isnan(deg);
+    float a = 0, h = 0;
+    if (has) {
       char buf[48];
       snprintf(buf, sizeof buf, "%.3f %.1f", acc, deg);  // IMU 줄의 자릿수까지 같게
       char* e;
-      float a = strtof(buf, &e), h = strtof(e, nullptr);
-      if (k.missions() != seen) { seen = k.missions(); head.reset(); }
-      k.onHeading(h, t);
-      head.add(h);
+      a = strtof(buf, &e);
+      h = strtof(e, nullptr);
       out.imu++;
-      if (det.update(a, t)) { k.onStep(head.onStep(h, t), t); }
     }
-    k.tick(t);
+    loop.run(has, h, t, [&] { return det.update(a, t); });
   }
   traceNow() = nullptr;
   for (const Line& l : tr.lines) out.steps += !l.s.compare(0, 5, "STEP,");

@@ -33,6 +33,8 @@ static int rankRun(const Batch& b, double q, bool onlyEvent = false) {
   return id[(size_t)(q * (id.size() - 1))];
 }
 static std::string stats(const Batch& b, bool points) {
+  int where[5] = {0};
+  std::vector<double> arrived;  // 벨트가 도착을 알린 시험만
   int o[3] = {0}, within = 0, stuck = 0, timeout = 0, blocked = 0, missed = 0;
   std::string pts;
   for (const Result& r : b.r) {
@@ -42,13 +44,22 @@ static std::string stats(const Batch& b, bool points) {
     timeout += !strcmp(r.reason, "timeout");
     blocked += !strcmp(r.reason, "blocked");
     missed += !r.eventHappened;
+    if (r.where >= 0) where[r.where]++;
+    if (r.outcome != Outcome::NOT_ARRIVED) arrived.push_back(r.dist);
     if (points) pts += (pts.empty() ? "[" : ",[") + num(r.x) + "," + num(r.y) + "," + std::to_string((int)r.outcome) + "]";
   }
+  std::sort(arrived.begin(), arrived.end());
   std::string s = "{\"n\":" + std::to_string(b.r.size()) + ",\"success\":" + std::to_string(o[0]) + ",\"falseArrival\":" + std::to_string(o[1]) +
                   ",\"notArrived\":" + std::to_string(o[2]) + ",\"within3m\":" + std::to_string(within) + ",\"stuck\":" + std::to_string(stuck) +
                   ",\"timeout\":" + std::to_string(timeout) + ",\"blocked\":" + std::to_string(blocked) + ",\"noEvent\":" + std::to_string(missed) +
-                  ",\"medianM\":" + num(b.r[rankRun(b, .5)].dist) + ",\"p90M\":" + num(b.r[rankRun(b, .9)].dist);
-  return s + (points ? ",\"points\":[" + pts + "]" : "") + "}";
+                  ",\"medianM\":" + num(b.r[rankRun(b, .5)].dist) + ",\"p90M\":" + num(b.r[rankRun(b, .9)].dist) +
+                  ",\"arrivedMedianM\":" + (arrived.empty() ? "null" : num(arrived[(arrived.size() - 1) / 2]));
+  if (points) {
+    s += ",\"stoppedAt\":[";
+    for (int i = 0; i < 5; i++) s += (i ? "," : "") + std::to_string(where[i]);
+    s += "],\"points\":[" + pts + "]";
+  }
+  return s + "}";
 }
 static const char* outcomeName(Outcome o) { return o == Outcome::SUCCESS ? "success" : o == Outcome::FALSE_ARRIVAL ? "falseArrival" : "notArrived"; }
 
@@ -110,11 +121,17 @@ static int cmdRun(const char* inputs, const std::string& dir, const char* versio
   s += "],\"block\":" + rect(b.block) + "},\n\"variants\":[";
 
   const std::vector<Variant> vs = variants(in);
+  std::string calibration;
   for (size_t i = 0; i < vs.size(); i++) {
     const Variant& v = vs[i];
     Cond before = v.c;
     before.calibrated = false;
     Batch a = many(v.c, v.in), z = many(before, v.in);
+    if (!i) {  // 보정 시험은 모든 장면에서 같다
+      int out = 0, none = 0;
+      for (const Result& r : a.r) { out += r.calExcluded; none += r.calNoLen || r.calNoHead; }
+      calibration = "{\"walks\":" + std::to_string(a.r.size() * (size_t)in["cal_walks"]) + ",\"excluded\":" + std::to_string(out) + ",\"noValue\":" + std::to_string(none) + "}";
+    }
     int gained = 0, lost = 0;
     for (size_t k = 0; k < a.r.size(); k++) {
       bool x = a.r[k].outcome == Outcome::SUCCESS, y = z.r[k].outcome == Outcome::SUCCESS;
@@ -129,7 +146,7 @@ static int cmdRun(const char* inputs, const std::string& dir, const char* versio
   }
 
   // ---- 비교: 모두 보정 후, 같은 난수 ----
-  s += "],\n\"compare\":{";
+  s += "],\n\"calibration\":" + calibration + ",\n\"compare\":{";
   bool first = true, inner = true;
   auto group = [&](const char* k) { s += std::string(first ? "" : "],\n") + jstr(k) + ":["; first = false; inner = true; };
   auto row = [&](const std::string& label, const Cond& c, const Inputs& i) { s += std::string(inner ? "" : ",\n") + "{\"label\":" + jstr(label) + ",\"stats\":" + stats(many(c, i), false) + "}"; inner = false; };

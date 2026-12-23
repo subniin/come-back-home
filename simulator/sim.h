@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include "calibration.h"
 #include "controller.h"
 #include "step_detector.h"
 
@@ -24,7 +25,6 @@ using namespace chh;
 constexpr double kPi = 3.14159265358979323846;
 constexpr uint32_t DT = 20;  // ms. 센싱 앱이 보내는 간격(50 Hz)과 같다
 
-inline double wrap(double d) { d = fmod(d + 180.0, 360.0); return d < 0 ? d + 180.0 : d - 180.0; }
 inline double norm360(double d) { d = fmod(d, 360.0); return d < 0 ? d + 360.0 : d; }
 
 // ---------------- 난수: 표준 라이브러리 분포는 컴파일러마다 달라 직접 만든다 ----------------
@@ -209,15 +209,31 @@ struct Result {
   const char* reason = "";  // arrived, stuck, timeout, blocked
   double x = 0, y = 0, dist = 0, estErr = 0, returnWalked = 0, entryWalked = 0;
   bool within = false, outageHappened = false, eventHappened = true;  // eventHappened: 장면 4의 끊김, 장면 5의 BLOCK이 실제로 일어남
+  int where = -1;  // 미도착이 난 까닭(stoppedAt)
   float stepLen = 0, headOff = 0;
+  int calExcluded = 0;                    // 걸음 간격이 이상해 뺀 보정 시험
+  bool calNoLen = false, calNoHead = false;  // 보정값을 얻지 못해 벨트 기본값을 그대로 씀
 };
 struct Frame { uint32_t t; double x, y, h, ex, ey; };
 struct Line { uint32_t t; std::string s; };
+struct Imu { uint32_t t; float deg; bool linked, step; };
 struct Trace {
+  std::vector<Imu> imu;
   std::vector<Frame> frames;
   std::vector<Line> lines, events;
+  std::vector<cal::Test> tests;  // 보정 시험
   std::vector<std::pair<Percept, Action>> person;
 };
+
+/** 멈춘 자리와 그때 벨트가 가리킨 쪽(0 북, 1 동, 2 남, 3 서)으로 미도착의 까닭을 나눈다. 길이 배율 1인 건물에만 맞다.
+ *  0 모퉁이를 지나침, 1 모퉁이에 닿기 전에 꺾으라고 함, 2 방에서 문을 못 찾음, 3 입구 3 m 안, 4 그 밖 */
+inline int stoppedAt(double x, double y, int axis) {
+  if (hypot(x, y) <= 3) return 3;
+  if (y > 11 && ((x < 1 && (axis == 3 || axis == 0)) || (x > 20 && (axis == 0 || axis == 1)))) return 0;
+  if ((y > 11 && x >= 1 && x <= 20 && axis == 2) || (y >= 7 && y <= 11 && x > 20 && axis == 3)) return 1;
+  if ((y < 7 && x > 17) || (y <= 11 && x >= 7 && x <= 11)) return 2;
+  return 4;
+}
 
 /** 채점: 벨트의 도착 알림과 진짜 거리를 둘 다 본다 */
 inline Outcome grade(bool beltArrived, double trueDist, double limit) {
@@ -230,6 +246,25 @@ inline void onLog(const char* s) {
   if (traceNow() && strncmp(s, "HEAD,", 5) && strncmp(s, "COMEBACK", 8)) traceNow()->lines.push_back({clockNow(), s});
 }
 inline void onMotor(uint8_t, bool) {}
+
+/** 벨트 한 바퀴. 걷기와 로그 재생이 모두 이 함수만 쓴다. 순서는 firmware/src/main.cpp 의 feedImu 다음 loop 끝의 tick:
+ *  새 미션이면 걸음 평균 비움 -> 새 방향 -> 방향 평균에 더함 -> 걸음 -> tick */
+template <class K>
+struct BeltLoop {
+  K& k;
+  StepHeading head;
+  uint32_t seen = 0;
+  template <class StepFn>
+  void run(bool hasImu, float deg, uint32_t now, StepFn stepped) {
+    if (hasImu) {
+      if (k.missions() != seen) { seen = k.missions(); head.reset(); }
+      k.onHeading(deg, now);
+      head.add(deg);
+      if (stepped()) k.onStep(head.onStep(deg, now), now);
+    }
+    k.tick(now);
+  }
+};
 
 class Runner {
  public:
@@ -252,6 +287,8 @@ class Runner {
     k_.onCommand("TRACK ON", 0);
     k_.onCommand(c_.snap ? "SNAP ON" : "SNAP OFF", 0);
     if (c_.calibrated) calibrate();
+    res_.stepLen = k_.stepLen();
+    res_.headOff = k_.headOff();
     h_ = 0;
     for (int i = 0; i < 25; i++) tick();
     k_.onCommand("START", t_);
@@ -271,44 +308,65 @@ class Runner {
  private:
   void event(const char* s) { if (tr_) tr_->events.push_back({t_, s}); }
 
-  /** 센서 한 줄(20 ms)과 벨트 한 바퀴. main.cpp의 feedImu와 같은 순서. 끊긴 동안은 벨트에 아무것도 넣지 않는다 */
+  /** 센서 한 줄(20 ms)과 벨트 한 바퀴. 이번 20 ms에 끝난 걸음은 지금 방향과 함께 들어간다. 끊긴 동안은 벨트에 아무것도 넣지 않는다 */
   void tick() {
     t_ += DT;
     clockNow() = t_;
     double m = norm360(h_ + bias_ + drift_ * t_ / 60000.0 + in_["heading_noise_sd"] * sens_.n());
-    linked_ = t_ >= outUntil_;
-    if (linked_) {
-      if (k_.missions() != seen_) { seen_ = k_.missions(); head_.reset(); }
-      last_ = (float)m;
-      k_.onHeading(last_, t_);
-      head_.add(last_);
+    const bool linked = t_ >= outUntil_;
+    bool step = false;
+    if (extraAt_ && t_ >= extraAt_) { step_ = true; extraAt_ = 0; }
+    if (linked && step_ && t_ - lastStep_ >= cfg::STEP_MIN_MS) {  // 벨트의 걸음 검출기는 이 간격 안의 두 번째 걸음을 버린다
+      step = true;
+      lastStep_ = t_;
+      if (double_) extraAt_ = t_ + cfg::STEP_MIN_MS;
     }
-    k_.tick(t_);
+    step_ = double_ = false;
+    loop_.run(linked, (float)m, t_, [&] { return step; });
+    if (tr_) tr_->imu.push_back({t_, (float)m, linked, step});
     if (tr_ && t_ % 200 == 0) tr_->frames.push_back({t_, x_, y_, h_, k_.x(), k_.y()});
   }
-  void detected() { if (linked_) k_.onStep(head_.onStep(last_, t_), t_); }
 
-  /** 직선을 눈 뜨고 몇 번 걸어 보폭과 방향을 정한다. 계산은 대시보드 보정 패널과 같다(거리 / 감지 걸음, 방향 평균 차이).
+  /** 직선을 눈 뜨고 몇 번 걸어 보폭과 방향을 정한다. 벨트의 TEST로 걷고, 나온 줄을 대시보드 보정 패널과 같은 계산(calibration.h)에 넣는다.
+   *  패널이 빼는 시험은 여기서도 빼고, 남는 시험이 없으면 벨트 기본값을 그대로 쓴다. 다시 걷지는 않는다.
    *  앱을 다시 켠 뒤 실제로 쓰므로 session 오차는 따로 뽑는다 */
   void calibrate() {
+    std::vector<cal::Analysis> all;
     Rng r((uint64_t)in_["seed"], run_, 5);
-    int n = (int)in_["cal_walks"], count = 0;
-    double sum = 0, walked = 0;
-    for (int i = 0; i < n; i++) {
-      for (double end = walked + in_["cal_distance_m"]; walked < end;) {  // 멈춘 자리까지 줄자로 잰 거리를 쓴다
-        walked += fmax(.2, stride_ + in_["stride_step_sd"] * r.n());
-        count += r.u() >= in_["miss_entry"];
-        count += r.u() < in_["extra_step"];
-      }
-      sum += in_["mount_deg"] + in_["session_deg_sd"] * r.n();
+    for (int i = 0; i < (int)in_["cal_walks"]; i++) {
+      Trace t;
+      Cond open;
+      open.walls = false;
+      Runner w(open, in_, run_, &t);  // 같은 사람(보폭, 밀림), 다른 우연
+      const uint64_t use = 10 + 3 * i, seed = (uint64_t)in_["seed"];
+      w.body_ = Rng(seed, run_, use); w.det_ = Rng(seed, run_, use + 1); w.sens_ = Rng(seed, run_, use + 2);
+      w.bias_ = in_["mount_deg"] + in_["session_deg_sd"] * r.n();
+      w.w_.b.path = {{0, in_["cal_distance_m"]}};
+      cal::Test test = w.testWalk(i);
+      all.push_back(cal::analyze(test));
+      if (tr_) tr_->tests.push_back(test);
     }
-    char s[48];
-    snprintf(s, sizeof s, "STEPLEN %.3f", walked / count);
-    k_.onCommand(s, 0);
-    snprintf(s, sizeof s, "HEADOFF %.1f", -sum / n);
-    k_.onCommand(s, 0);
-    res_.stepLen = k_.stepLen();
-    res_.headOff = k_.headOff();
+    traceNow() = tr_;
+    clockNow() = 0;
+    const cal::Combined c = cal::combine(all);
+    for (const std::string& s : cal::commands(c)) k_.onCommand(s.c_str(), 0);
+    res_.calExcluded = c.excluded;
+    res_.calNoLen = isnan(c.stepLen);
+    res_.calNoHead = isnan(c.headOff);
+  }
+  /** 벨트를 차고 TEST BEGIN -> 직선 걷기 -> 멈춤 -> TEST END. 거리와 방향은 바닥에서 잰 진짜 값(줄자) */
+  cal::Test testWalk(int i) {
+    traceNow() = tr_;
+    clockNow() = 0;
+    k_.begin(onMotor, onLog);
+    for (int j = 0; j < 25; j++) tick();
+    k_.onCommand(("TEST BEGIN cal" + std::to_string(i + 1)).c_str(), t_);
+    enter();
+    for (int j = 0; j < 50; j++) tick();
+    k_.onCommand("TEST END", t_);
+    cal::Test t{{}, hypot(x_, y_), norm360(atan2(x_, y_) * 180 / kPi)};
+    for (const Line& l : tr_->lines) t.lines.push_back(l.s);
+    return t;
   }
 
   // ---- 몸: 진짜 위치를 바꾸는 곳은 여기뿐이다 ----
@@ -342,8 +400,8 @@ class Runner {
     if (ok && left_ > 1e-9) return;
     double miss = det_.u(), extra = det_.u();
     if (len_ - left_ > len_ / 2 && miss >= in_[returning ? "miss_return" : "miss_entry"]) {
-      detected();
-      if (extra < in_["extra_step"]) detected();
+      step_ = true;
+      double_ = extra < in_["extra_step"];
     }
     left_ = 0;
   }
@@ -405,7 +463,7 @@ class Runner {
         double d = fmax(-.35 * DT / 1000, fmin(.35 * DT / 1000, side)), rad = (facing() + 90) * kPi / 180;
         if (w_.free(x_ + d * sin(rad), y_ + d * cos(rad))) { x_ += d * sin(rad); y_ += d * cos(rad); walked_ += fabs(d); side -= d; }
         else side = 0;
-        if (fabs(side) < 1e-9 || t_ - sideAt >= 1000) { sideAt = t_; if (det_.u() < in_["shuffle_detect"]) detected(); if (fabs(side) < 1e-9) side = 0; }
+        if (fabs(side) < 1e-9 || t_ - sideAt >= 1000) { sideAt = t_; if (det_.u() < in_["shuffle_detect"]) step_ = true; if (fabs(side) < 1e-9) side = 0; }
       } else {
         h_ += a.turn;
         stepping(a.walk, true, p);
@@ -413,6 +471,7 @@ class Runner {
       tick();
     }
     const bool arrived = k_.phase() == Phase::ARRIVED;
+    if (k_.phase() == Phase::RETURNING) res_.where = stoppedAt(x_, y_, (int)round(norm360(h_ + k_.guideDir() * 45.0) / 90) % 4);
     if (arrived) { res_.reason = "arrived"; event("벨트가 도착을 알림"); }
     else if (k_.phase() == Phase::NO_ROUTE) { res_.reason = "blocked"; event("복귀 경로 없음"); }
     else event("미도착으로 끝냄");
@@ -454,12 +513,12 @@ class Runner {
   uint64_t run_;
   World w_;
   Controller k_;
-  StepHeading head_;
+  BeltLoop<Controller> loop_{k_, {}, 0};
   Result res_;
   double x_ = 0, y_ = 0, h_ = 0, stride_, ratio_, bias_, drift_, left_ = 0, len_ = 0, walked_ = 0;
-  uint32_t t_ = 0, outUntil_ = 0, seen_ = 0;
-  float last_ = 0;
-  bool linked_ = true, reconnect_ = false;
+  uint32_t t_ = 0, outUntil_ = 0, extraAt_ = 0, lastStep_ = 0;
+  bool step_ = false, double_ = false;  // 이번 20 ms에 걸음이 끝남, 그 걸음을 벨트가 두 번 셈
+  bool reconnect_ = false;
 };
 
 inline Result simulate(const Cond& c, const Inputs& in, uint64_t run, Trace* tr = nullptr) { return Runner(c, in, run, tr).go(); }

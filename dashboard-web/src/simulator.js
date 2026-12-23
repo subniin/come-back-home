@@ -1,7 +1,7 @@
 /** 복귀 시뮬레이터 화면. sim/ 폴더의 결과 파일을 재생만 한다. 벨트 줄은 실시간 화면과 같은 store를 거쳐 3D 벨트에 입힌다. */
 import { createBelt3d } from './belt3d.js';
 import { createStore } from './store.js';
-import { caption, clock, COMPARE, cutAt, endTime, eventTime, firstVariant, frameIndex, poseAt, SCENES, scoreNote } from './simView.js';
+import { caption, clock, COMPARE, cutAt, endTime, eventTime, firstVariant, frameIndex, pickNote, poseAt, SCENES, scoreNote, STOPPED } from './simView.js';
 
 const $ = (id) => document.getElementById(id);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -70,7 +70,7 @@ async function load(id) {
     return tr;
   }));
   text('scoreNote', scoreNote(variant));
-  text('rule', `${SCENES[variant.scene - 1].about} 보여 주는 시험은 보정 후 ${variant.after.n}회를 출발점까지 거리로 줄 세워 ${pick === 'median' ? '가운데' : '나쁜 쪽 10% 자리'}에서 자동으로 뽑은 ${run.run + 1}번째 시험입니다${variant.scene > 3 ? '(그 일이 실제로 일어난 시험 중에서)' : ''}.`);
+  text('rule', `${SCENES[variant.scene - 1].about} ${pickNote(variant, run)}`);
   setPlaying(false);
 }
 const fail = (e) => { text('title', '결과 파일을 읽지 못했어요'); text('sub', `새로고침해 보세요. (${e.message || e})`); };
@@ -194,21 +194,24 @@ function frame(now) {
 function personView() { return view === 'person' && t >= eventTime(run, '복귀 시작') && t < endTime(run); }
 
 function tables() {
-  $('compare').replaceChildren(...COMPARE.map(([key, title, note]) => {
-    const s = el('section'), table = el('table'), head = el('tr'), body = el('tbody'), thead = el('thead');
-    for (const h of ['조건', '성공', '잘못된 도착', '미도착', '가운데 거리', '나쁜 쪽 10%']) { const th = el('th', h); th.scope = 'col'; head.append(th); }
-    for (const { label, stats: a } of results.compare[key]) {
-      const tr = el('tr');
-      tr.append(...[label, a.success, a.falseArrival, a.notArrived, `${a.medianM.toFixed(2)} m`, `${a.p90M.toFixed(2)} m`].map((v) => el('td', String(v))));
-      body.append(tr);
-    }
-    thead.append(head); table.append(thead, body);
-    const wrap = el('div', null, 'scroll'); wrap.append(table);
+  const table = (title, note, heads, rows) => {
+    const s = el('section'), box = el('table'), head = el('tr'), body = el('tbody'), thead = el('thead');
+    for (const h of heads) { const th = el('th', h); th.scope = 'col'; head.append(th); }
+    for (const row of rows) { const tr = el('tr'); tr.append(...row.map((v) => el('td', String(v)))); body.append(tr); }
+    thead.append(head); box.append(thead, body);
+    const wrap = el('div', null, 'scroll'); wrap.append(box);
     s.append(el('h3', title), el('p', note), wrap);
     return s;
-  }));
+  };
+  const m = (v) => (v == null ? '-' : v.toFixed(2));
+  $('compare').replaceChildren(
+    table('미도착은 왜 났나', '보정 후 500회 중 미도착을, 멈춘 자리와 그때 벨트가 가리킨 쪽으로 나눴습니다. BLOCK을 보내 끝난 시험은 뺐습니다.', ['장면', ...STOPPED],
+      results.variants.map((v) => [`${v.scene} ${v.label}`, ...v.after.stoppedAt])),
+    ...COMPARE.map(([key, title, note]) => table(title, note, ['조건', '성공', '잘못된 도착', '미도착', '전체 가운데 (m)', '전체 나쁜 10% (m)', '도착만 가운데 (m)'],
+      results.compare[key].map(({ label, stats: a }) => [label, a.success, a.falseArrival, a.notArrived, m(a.medianM), m(a.p90M), m(a.arrivedMedianM)]))),
+  );
   const count = (k) => results.inputs.filter((i) => i.source === k).length;
-  text('inputNote', `실측 ${count('실측')}개, 자료 ${count('자료')}개, 임시 ${count('임시')}개, 채점과 계산 기준 ${count('기준')}개. 벨트 코드 버전 ${results.coreTree}.`);
+  text('inputNote', `실측 ${count('실측')}개, 자료 ${count('자료')}개, 임시 ${count('임시')}개, 채점과 계산 기준 ${count('기준')}개. 벨트 코드 버전 ${results.coreTree}. 보정 시험 ${results.calibration.walks}회 중 걸음 간격이 이상해 뺀 시험 ${results.calibration.excluded}회, 남은 시험이 없어 보정하지 못한 사람 ${results.calibration.noValue}명.`);
   $('inputs').replaceChildren(...results.inputs.map((i) => { const tr = el('tr'); tr.append(el('td', `${i.value} ${i.unit === '-' ? '' : i.unit}`), el('td', i.source), el('td', i.note)); return tr; }));
 }
 

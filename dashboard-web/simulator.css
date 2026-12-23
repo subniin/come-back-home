@@ -65,7 +65,10 @@
 .cmp th:first-child, .cmp td:first-child, .inputs th, .inputs td { text-align: left; }
 .cmp thead th, .inputs thead th { color: var(--mut); font-size: 0.875rem; }
 .cmp td:nth-child(2) { font-weight: 700; }
-.cmp td:not(:first-child), .cmp th { white-space: nowrap; }
+.cmp td:not(:first-child) { white-space: nowrap; }
+.cmp td:first-child { min-width: 4.5em; overflow-wrap: normal; }
+.cmp section:first-child td:nth-child(2) { font-weight: 500; }
+.cmp th { white-space: normal; word-break: keep-all; overflow-wrap: normal; vertical-align: bottom; }
 .inputs td { vertical-align: top; }
 .inputs td:first-child { white-space: nowrap; }
 .scroll { overflow-x: auto; }
@@ -97,6 +100,5 @@
   .cmp { gap: 2rem; }
   .cmp table { font-size: 0.875rem; }
   .cmp th, .cmp td { padding-inline: 0.25rem; }
-  .cmp th { white-space: normal; word-break: keep-all; overflow-wrap: normal; vertical-align: bottom; }
   .inputs td:first-child { white-space: normal; }
 }

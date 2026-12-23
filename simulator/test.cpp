@@ -52,7 +52,47 @@ static std::string fakeCsv(int n, double grvShift) {
   return o.str();
 }
 
-int main() {
+/** 펌웨어의 feedImu를 글자 그대로 옮긴 것. 아래 [10]에서 main.cpp와 글자가 같은지도 본다 */
+#define FEED_IMU \
+  static uint32_t seenMission = 0; \
+  if (ctrl.missions() != seenMission) { seenMission = ctrl.missions(); stepHead.reset(); } \
+  ctrl.onHeading(head, now); \
+  stepHead.add(head); \
+  if (stepDet.update(acc, now)) ctrl.onStep(stepHead.onStep(head, now), now);
+#define TEXT_(...) #__VA_ARGS__
+#define TEXT(...) TEXT_(__VA_ARGS__)
+struct FixedStep { bool on = false; bool update(float, uint32_t) { return on; } };
+static std::string squeeze(std::string s) { s.erase(std::remove_if(s.begin(), s.end(), [](char c) { return isspace((unsigned char)c); }), s.end()); return s; }
+/** 기록한 센서 값을 펌웨어 순서로 다시 넣어 벨트가 낸 줄을 돌려준다 */
+static std::vector<Line> asFirmware(const Trace& t) {
+  Trace out;
+  traceNow() = &out;
+  clockNow() = 0;
+  Controller ctrl;
+  StepHeading stepHead;
+  FixedStep stepDet;
+  ctrl.begin(onMotor, onLog);
+  for (const char* c : {"TRACK ON", "SNAP ON"}) ctrl.onCommand(c, 0);
+  auto feedImu = [&](float acc, float head, uint32_t now) { FEED_IMU };
+  size_t e = 0;
+  for (const Imu& s : t.imu) {
+    for (; e < t.events.size() && t.events[e].t < s.t; e++) {
+      clockNow() = t.events[e].t;
+      if (t.events[e].s == "진입 시작") ctrl.onCommand("START", t.events[e].t);
+      if (t.events[e].s == "복귀 시작") ctrl.onCommand("RETURN", t.events[e].t);
+    }
+    clockNow() = s.t;
+    stepDet.on = s.step;
+    if (s.linked) feedImu(0, s.deg, s.t);
+    ctrl.tick(s.t);
+  }
+  traceNow() = nullptr;
+  return out.lines;
+}
+static std::string js(const std::string& s) { return "\"" + s + "\""; }
+static std::string js(double v) { char b[32]; snprintf(b, sizeof b, "%.17g", v); return isnan(v) ? "null" : b; }
+
+int main(int argc, char** argv) {
   const Inputs in = loadInputs("simulator/inputs.txt"), zero = noErrors(in);
 
   puts("[1] 오차가 없으면 장면마다 출발점에 도착한다");
@@ -173,6 +213,102 @@ int main() {
     CHECK(threw, "머리줄이 다르면 거절");
     CHECK(fabs(forwardDeg(0, 0, sin(-kPi / 4), cos(-kPi / 4)) - 90) < 1e-6 && isnan(forwardDeg(sin(-kPi / 8), 0, 0, cos(-kPi / 8))) , "몸 정면 방향: 눕힌 폰의 동쪽 90도, 정할 수 없는 자세는 NaN");
   }
+
+  puts("[10] 벨트에 넣는 순서가 펌웨어와 같다");
+  {
+    std::ifstream f("firmware/src/main.cpp");
+    std::stringstream b;
+    b << f.rdbuf();
+    std::string src = b.str(), body;
+    size_t a = src.find("void feedImu("), z = src.find("\n}", a);
+    if (a != std::string::npos) { a = src.find('{', a) + 1; body = src.substr(a, z - a); }
+    CHECK(!body.empty() && squeeze(body) == squeeze(TEXT(FEED_IMU)), "비교에 쓰는 feedImu가 firmware/src/main.cpp와 글자까지 같음");
+    for (int n : {1, 4}) {
+      Cond c = scene(n);
+      c.calibrated = false;
+      int diff = 0, lines = 0;
+      for (int r = 0; r < 20; r++) {
+        Trace t;
+        simulate(c, in, r, &t);
+        std::vector<Line> fw = asFirmware(t);
+        lines += (int)fw.size();
+        diff += fw.size() != t.lines.size();
+        for (size_t i = 0; i < fw.size() && i < t.lines.size(); i++) diff += fw[i].t != t.lines[i].t || fw[i].s != t.lines[i].s;
+      }
+      CHECK(!diff && lines > 1000, "장면 %d: 20회, 벨트가 낸 %d줄의 시각과 내용이 펌웨어 순서와 같음", n, lines);
+    }
+  }
+
+  puts("[11] 걸음 중복과 통신 끊김이 실제로 일어날 수 있는 시각에만 들어간다");
+  {
+    Inputs twice = zero;
+    twice.v["extra_step"] = 1;
+    Trace t;
+    simulate(Cond(), twice, 0, &t);
+    uint32_t last = 0, least = 1e9;
+    int steps = 0;
+    for (const Imu& s : t.imu) if (s.step) { if (steps++) least = std::min(least, s.t - last); last = s.t; }
+    CHECK(steps > 100 && least >= cfg::STEP_MIN_MS, "모든 걸음을 두 번 세도 간격이 %u ms 아래로 내려가지 않음(%d걸음)", least, steps);
+    Trace o;
+    uint32_t a = 0, b = 0;
+    for (int r = 0; r < 50 && !b; r++) {  // 끊긴 채로 끝나지 않은 첫 시험
+      o = Trace();
+      simulate(scene(4), in, r, &o);
+      for (const Line& e : o.events) { if (e.s == "통신 끊김") a = e.t; if (e.s == "통신 다시 연결") b = e.t; }
+    }
+    bool ok = a && b == a + 15000;
+    for (const Imu& s : o.imu) ok = ok && s.linked == !(s.t > a && s.t < b);
+    CHECK(ok, "끊긴 바로 다음 센서 값부터 막히고, 다시 연결된 시각부터 들어감");
+  }
+
+  puts("[12] 보정 시험");
+  {
+    Trace z;
+    Result r = simulate(Cond(), zero, 0, &z);
+    CHECK(fabs(r.stepLen - .7) < .002 && fabs(r.headOff) < .11 && z.tests.size() == 3, "오차가 없으면 STEPLEN %.3f, HEADOFF %.1f", r.stepLen, r.headOff);
+    std::vector<std::vector<cal::Test>> people;
+    for (int i = 0; i < 6; i++) { Trace t; simulate(Cond(), in, i, &t); people.push_back(t.tests); }
+    // 패널이 거절하는 경우: 걸음 누락, 흔들린 방향, 짧은 시험, TESTSUM 없음, 말이 안 되는 보폭
+    const cal::Test& g = z.tests[0];
+    std::vector<size_t> at;
+    for (size_t i = 0; i < g.lines.size(); i++) if (!g.lines[i].compare(0, 5, "STEP,")) at.push_back(i);
+    cal::Test gap = g, wild = g, brief = g, noSum = g, far = g;
+    gap.lines.erase(gap.lines.begin() + at[5]);
+    for (size_t i = 0; i < at.size(); i++) { std::string& l = wild.lines[at[i]]; l = l.substr(0, l.rfind(',') + 1) + (i % 2 ? "25.0" : "335.0"); }
+    brief.lines.erase(brief.lines.begin() + at[4], brief.lines.begin() + at.back() + 1);
+    noSum.lines.erase(std::remove_if(noSum.lines.begin(), noSum.lines.end(), [](const std::string& l) { return !l.compare(0, 7, "TESTSUM"); }), noSum.lines.end());
+    far.distM = 40;
+    CHECK(cal::analyze(gap).gapOutliers == 1 && isnan(cal::analyze(wild).headOff) && isnan(cal::analyze(brief).headOff) && isnan(cal::analyze(noSum).stepLen) && isnan(cal::analyze(far).stepLen), "패널이 거절할 시험은 여기서도 거절");
+    CHECK(cal::commands(cal::combine({cal::analyze(gap)})).empty(), "남는 시험이 없으면 벨트 값을 바꾸지 않음");
+    for (const cal::Test& t : {gap, wild, brief, noSum, far}) people.push_back({g, t});
+    people.push_back({gap});
+    if (argc > 1) {  // dashboard-web 시험이 같은 줄을 calibration.js로 다시 계산해 견준다
+      std::string s = "[";
+      for (size_t i = 0; i < people.size(); i++) {
+        std::vector<cal::Analysis> all;
+        s += std::string(i ? ",\n" : "\n") + "{\"tests\":[";
+        for (size_t j = 0; j < people[i].size(); j++) {
+          const cal::Test& t = people[i][j];
+          cal::Analysis a = cal::analyze(t);
+          all.push_back(a);
+          s += std::string(j ? "," : "") + "{\"distM\":" + js(t.distM) + ",\"headingDeg\":" + js(t.headingDeg) + ",\"stepLen\":" + js(a.stepLen) + ",\"headOff\":" + js(a.headOff) + ",\"gapOutliers\":" + std::to_string(a.gapOutliers) + ",\"lines\":[";
+          bool first = true;
+          for (const std::string& l : t.lines) if (!l.compare(0, 4, "STEP") || !l.compare(0, 7, "TESTSUM")) { s += (first ? "" : ",") + js(l); first = false; }
+          s += "]}";
+        }
+        cal::Combined c = cal::combine(all);
+        s += "],\"excluded\":" + std::to_string(c.excluded) + ",\"commands\":[";
+        std::vector<std::string> cmd = cal::commands(c);
+        for (size_t j = 0; j < cmd.size(); j++) s += (j ? "," : "") + js(cmd[j]);
+        s += "]}";
+      }
+      std::ofstream(argv[1], std::ios::binary) << s << "\n]\n";
+    }
+  }
+
+  puts("[13] 미도착의 까닭 나누기");
+  CHECK(stoppedAt(-.75, 11.4, 3) == 0 && stoppedAt(21, 12.75, 0) == 0 && stoppedAt(5, 11.25, 2) == 1 && stoppedAt(20.3, 9, 3) == 1 && stoppedAt(18.3, 6.7, 0) == 2 &&
+        stoppedAt(7.3, 8, 3) == 2 && stoppedAt(.7, 1, 1) == 3 && stoppedAt(.7, 8, 1) == 4, "자리와 가리킨 쪽마다 정한 까닭");
 
   printf(fails ? "\n%d개 실패\n" : "\nALL PASSED\n", fails);
   return fails != 0;
