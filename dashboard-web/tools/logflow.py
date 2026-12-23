@@ -92,6 +92,11 @@ async def phone(b, errs):
         await g.wait_for_timeout(1100)
         st = await g.inner_text('#logStatus'); ok('경과 시간·줄·걸음 표시', re.match(r'0:0\d · 받은 줄 \d+ · 걸음 10$', st), st)
         await shot(g, '02-390-기록중')
+        ok('기록 중 버튼 세 개가 한 줄', await g.evaluate("btnLog.getBoundingClientRect().top === btnPointUndo.getBoundingClientRect().top"))
+        for w, h, px in ((390, 844, 24), (320, 720, 24), (360, 640, 16), (195, 422, 16), (844, 390, 16), (667, 375, 16), (390, 844, 16)):
+            await g.set_viewport_size({'width': w, 'height': h}); await g.evaluate("px => { document.documentElement.style.fontSize = px === 16 ? '' : px + 'px'; }", px); await g.wait_for_timeout(120)
+            ov = await g.evaluate("document.documentElement.scrollWidth - innerWidth"); ok(f'기록 중 넘침 없음 {w}x{h} 글꼴 {px}', ov <= 0, ov)
+            if (w, px) in ((667, 16), (360, 16)): await g.screenshot(path=str(OUT / f'10-{w}x{h}-기록중.png'))
         cut = g.wait_for_function("logStatus.textContent.includes('벨트 연결 안 됨')", polling=20, timeout=8000)
         await asyncio.gather(cut, g.evaluate('window.__belt.drop()'))
         ok('끊겨도 기록 유지', await g.inner_text('#btnLog') == '로그 기록 멈춤')

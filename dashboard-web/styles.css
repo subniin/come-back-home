@@ -541,17 +541,19 @@ body::before {
 .tlog-state:empty { display: none; }
 @media (max-width: 899px), (max-aspect-ratio: 1/1) and (max-width: 1100px) {
   /* 경로 카드가 첫 화면에 남도록 대기 중에는 버튼과 목록 링크 한 줄만 쓴다 */
-  .rec { grid-template-columns: 1fr auto; padding-top: 0.6rem; }
-  .rec.note { grid-template-columns: 1fr; }
+  .rec { display: flex; flex-wrap: wrap; padding-top: 0.6rem; }
+  .rec-btns { flex: 1 1 auto; }
+  .rec.note .rec-info, .rec-saved { flex-basis: 100%; }
   .rec:not(.note) #logStatus { display: none; }
-  .rec-btns { flex-wrap: nowrap; gap: 0.4rem; }
+  .rec-btns { gap: 0.4rem; }
   .rec-btns .btn { flex: 1 1 auto; padding-inline: 0.5rem; }
   #btnLog, #btnPoint, #btnPointUndo { min-height: 3.25rem; }
   .tlog-form { grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
 }
 /* 휴대폰 가로: 버튼과 상태를 한 줄에 두고, 그 높이만큼 벨트를 줄인다 */
 @media (min-width: 560px) and (max-width: 1100px) and (max-height: 520px) and (min-aspect-ratio: 3/2) {
-  .rec { grid-template-columns: auto 1fr; padding-top: 0.4rem; }
+  .rec { padding-top: 0.4rem; }
+  .rec-btns, .rec.note .rec-info { flex: none; }
   #btnLog, #btnPoint, #btnPointUndo { flex: none; min-height: 2.75rem; font-size: 1rem; }
   .belt { height: calc(100dvh - var(--top-h) - 8.65rem); min-height: 9rem; }
   .route-view { min-height: 4rem; }
