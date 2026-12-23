@@ -1,0 +1,83 @@
+/** 시뮬레이터 화면의 순수 함수: 결과 파일의 값을 화면 글로 바꾸고, 재생 시각의 상태를 찾는다. */
+import { DIR_GO } from './copy.js';
+
+export const SCENES = [
+  { n: 1, name: '기본 복귀', about: '눈으로 보고 방 B까지 들어갔다가, 진동만 따라 입구로 돌아옵니다.' },
+  { n: 2, name: '막다른 방', about: '방 A에 들렀다 나온 길까지 기록됩니다. 지금 벨트는 지나온 길을 그대로 되짚어 방 A에도 다시 들어가게 합니다.' },
+  { n: 3, name: '보폭 변화', about: '돌아올 때 걸음이 10% 짧아지고, 벨트가 걸음을 더 자주 놓칩니다.' },
+  { n: 4, name: '통신 끊김', about: '센싱 폰과 벨트가 끊긴 동안 벨트는 걸음도 회전도 모른 채 마지막 방향을 계속 울립니다.' },
+  { n: 5, name: '막힌 길', about: '돌아오는 길이 막힙니다. 지금 벨트에는 돌아가는 길 안내가 없어 실패로 셉니다.' },
+];
+
+const REASON = { stuck: '10초 동안 나아가지 못했어요', timeout: '정한 시간이 지났어요', blocked: '벨트가 복귀 경로 없음을 알렸어요' };
+
+/** frames: [t,x,y,h,ex,ey]. t 이하의 마지막 칸 번호 */
+export function frameIndex(frames, t) {
+  let lo = 0, hi = frames.length - 1;
+  while (lo < hi) {
+    const m = (lo + hi + 1) >> 1;
+    if (frames[m][0] <= t) lo = m; else hi = m - 1;
+  }
+  return lo;
+}
+
+/** 두 칸 사이를 이어 부드럽게 움직인다. 방향은 가까운 쪽으로 돈다. 벨트 위치는 걸음마다 바뀌므로 잇지 않는다 */
+export function poseAt(frames, t) {
+  const i = frameIndex(frames, t);
+  const a = frames[i], b = frames[Math.min(i + 1, frames.length - 1)];
+  const u = b[0] > a[0] ? Math.min(1, Math.max(0, (t - a[0]) / (b[0] - a[0]))) : 0;
+  const turn = ((b[3] - a[3] + 540) % 360) - 180;
+  return { i, x: a[1] + (b[1] - a[1]) * u, y: a[2] + (b[2] - a[2]) * u, h: (a[3] + turn * u + 360) % 360, ex: a[4], ey: a[5] };
+}
+
+export const eventTime = (run, name) => (run.events.find((e) => e[1] === name) || [Infinity])[0];
+
+/** 끝난 시각: 벨트 도착, 경로 없음, 미도착 중 하나 */
+export function endTime(run) {
+  return Math.min(eventTime(run, '벨트가 도착을 알림'), eventTime(run, '복귀 경로 없음'), eventTime(run, '미도착으로 끝냄'));
+}
+
+/** 끊긴 동안인지 */
+export function cutAt(run, t) {
+  return t >= eventTime(run, '통신 끊김') && t < Math.min(eventTime(run, '통신 다시 연결'), endTime(run));
+}
+
+export function caption(run, t, snap) {
+  if (t >= endTime(run)) {
+    const d = `진짜 위치는 출발점에서 ${run.distM.toFixed(2)} m`;
+    if (run.outcome === 'success') return { title: '성공: 도착했어요', sub: `벨트가 도착을 알렸고, ${d}예요.` };
+    if (run.outcome === 'falseArrival') return { title: '실패: 잘못된 도착', sub: `벨트는 도착이라고 했지만, ${d}예요.` };
+    return { title: run.reason === 'blocked' ? '실패: 막힌 길' : '실패: 미도착', sub: `${REASON[run.reason] || ''}. ${d}예요.` };
+  }
+  const back = eventTime(run, '복귀 시작');
+  if (t < back) {
+    return t >= eventTime(run, '활동 중') ? { title: '방 B에서 활동 중', sub: '제자리에 서 있어요.' } : { title: '들어가며 경로 기록 중', sub: '눈으로 보고 걷고, 벨트는 걸음과 방향을 기록해요.' };
+  }
+  const g = snap && snap.guide;
+  const title = g && g.dir >= 0 && g.dir <= 7 ? `진동: ${DIR_GO[g.dir]}` : '복귀 시작';
+  return { title, sub: cutAt(run, t) ? '통신이 끊겼어요. 벨트가 마지막 방향을 계속 울려요.' : '시야가 막힌 채 진동과 손끝만으로 움직여요.' };
+}
+
+export const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+
+/** 장면 4처럼 조건이 여럿이면 성공이 가장 적은 것을 먼저 보인다(좋은 결과를 고르지 않게) */
+export function firstVariant(variants, scene) {
+  return variants.filter((v) => v.scene === scene).reduce((a, b) => (b.after.success < a.after.success ? b : a));
+}
+
+export function scoreNote(v) {
+  const a = v.after;
+  const out = [`보정 후 3 m 이내 도착 ${a.within3m}회. 출발점까지 거리는 가운데 값 ${a.medianM.toFixed(2)}\u00a0m, 나쁜 쪽 10% ${a.p90M.toFixed(2)}\u00a0m.`];
+  if (v.gained || v.lost) out.push(`같은 사람끼리 보면 보정해서 새로 성공 ${v.gained}회, 보정해서 오히려 실패 ${v.lost}회.`);
+  if (v.scene === 4 && a.noEvent) out.push(`끊기기 전에 멈춘 ${a.noEvent}회도 들어 있어요.`);
+  if (v.scene === 5) out.push(`막힌 곳에서 BLOCK을 보낸 ${a.blocked}회, 그 전에 멈춘 ${a.noEvent}회. 모두 실패로 셌어요.`);
+  return out.join(' ');
+}
+
+export const COMPARE = [
+  ['walls', '벽과 더듬기', '벽은 바른 길에 붙잡아 주기도 하고, 벨트가 벽 너머를 가리키면 사람을 멈추게도 합니다. 실물 평지 시험과 견줄 수 있는 것은 벽 없음뿐입니다.'],
+  ['sensitivity', '어떤 오차가 가장 해로운가', '오차를 모두 없앤 뒤 하나씩만 넣었습니다. 벽 없이, 보정 전 설정입니다. 오차가 없어도 약 1.4 m가 남아 1.5 m 기준이 빠듯하니, 성공 횟수보다 거리를 보세요.'],
+  ['recognition', '진동을 맞게 느끼는 비율', '장면 1에서 진동 방향 인지율만 바꿨습니다. 실제 인지율은 사람을 재야 압니다.'],
+  ['length', '들어간 길이', '같은 모양의 건물에서 복도 길이만 바꿨습니다.'],
+  ['snap', '모퉁이 맞춤', '꺾은 자리를 기록된 모퉁이로 보고 위치를 고치는 벨트 기능을 켜고 껐습니다.'],
+];

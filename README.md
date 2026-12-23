@@ -98,6 +98,8 @@ come-back-home/
 - 펌웨어 알고리즘은 PC에서 시뮬레이션 테스트를 돌린다
   (`firmware/test/sim_test.cpp`)
 - 걸음 헤딩 평균은 `firmware/test/step_heading_test.cpp`로 확인한다
+- 가상 건물에서 진입부터 복귀까지 돌려 보는 시뮬레이터는 [simulator/](simulator/README.md)에 있다.
+  지금 결과는 모두 가정값이 들어간 계산이다
 - 웹 대시보드 파서·상태 테스트는 `dashboard-web`에서 `node --test`로 돌린다
 - `SELFTEST` 명령으로 ㄱ자, 막다른 길, 순환로+차단, 외길+차단 걸음 데이터를
   알고리즘에 넣어 PASS/FAIL을 확인한다. 헤딩 노이즈도 바꿔 넣을 수 있다
