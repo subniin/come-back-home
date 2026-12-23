@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#121417">
+  <title>Come Back Home · 복귀 시뮬레이터 [가정 포함]</title>
+  <link rel="icon" href="data:,">
+  <link rel="preload" href="./fonts/Pretendard.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./simulator.css">
+</head>
+<body class="sim-page">
+  <div class="bar">
+    <header class="top">
+      <p class="brand">Come Back Home <span class="brand-sub">복귀 시뮬레이터</span></p>
+      <div class="badge sim" role="note">
+        <span class="badge-mark" aria-hidden="true"></span>
+        <span class="badge-text"><strong>시뮬레이션 [가정 포함]</strong> <span>실제로 잰 값이 아직 없음</span></span>
+      </div>
+    </header>
+    <a class="btn small back" href="./index.html">실시간 화면</a>
+  </div>
+
+  <main>
+    <section class="sim-hero" aria-labelledby="title">
+      <div class="pick">
+        <div class="seg scenes" role="group" aria-label="장면" id="scenes"></div>
+        <div class="seg" role="group" aria-label="통신이 끊긴 조건" id="variants" hidden></div>
+      </div>
+
+      <div class="sim-say">
+        <h1 id="title">불러오는 중</h1>
+        <p id="sub"></p>
+      </div>
+
+      <div class="sim-stage">
+        <figure class="map">
+          <canvas id="map" role="img" aria-label="위에서 본 가상 건물. 진짜 경로는 실선, 벨트가 생각하는 경로는 점선"></canvas>
+          <figcaption>
+            <span><i class="k true"></i>진짜 위치</span>
+            <span><i class="k est"></i>벨트가 생각하는 위치</span>
+            <span><i class="k go"></i>진동이 가리키는 쪽</span>
+            <span class="ends"><i class="k ok"></i>성공 <i class="k wrong"></i>잘못된 도착 <i class="k none"></i>미도착</span>
+          </figcaption>
+        </figure>
+
+        <div class="side">
+          <div class="belt">
+            <canvas id="beltCanvas" aria-label="벨트를 몸 뒤쪽 위에서 본 3D 모습. 벨트 코드가 울리라고 한 모터는 빨갛게 표시됩니다"></canvas>
+            <div id="labelLayer" class="labels" aria-hidden="true"></div>
+            <p id="modelError" class="model-error hidden" role="alert"></p>
+          </div>
+          <dl class="now">
+            <div><dt>남은 거리 <small>벨트 계산</small></dt><dd id="remain">-</dd></div>
+            <div><dt>출발점까지 <small>진짜</small></dt><dd id="trueDist">-</dd></div>
+            <div><dt>위치 어긋남 <small>관찰자만 앎</small></dt><dd id="estErr">-</dd></div>
+          </dl>
+          <section class="score" aria-labelledby="scoreTitle">
+            <h2 id="scoreTitle"><span id="scoreN">500</span>회 결과 <small>[가정 포함]</small></h2>
+            <table>
+              <thead><tr><th scope="col"></th><th scope="col">성공</th><th scope="col">잘못된 도착</th><th scope="col">미도착</th></tr></thead>
+              <tbody id="score"></tbody>
+            </table>
+            <p id="scoreNote"></p>
+          </section>
+        </div>
+      </div>
+
+      <div class="play">
+        <button type="button" class="btn primary" id="play">재생</button>
+        <div class="track">
+          <input type="range" id="seek" min="0" max="100" value="0" step="20" aria-label="재생 위치">
+          <div class="marks" id="marks" aria-hidden="true"></div>
+        </div>
+        <span class="clock" id="clock">0:00</span>
+        <div class="seg" role="group" aria-label="재생 속도" id="speeds"></div>
+        <div class="seg" role="group" aria-label="시야" id="views">
+          <button type="button" data-v="observer" aria-pressed="true">관찰자 보기</button><button type="button" data-v="person" aria-pressed="false">소방관 시야</button>
+        </div>
+        <div class="seg" role="group" aria-label="보여 줄 시험" id="picks">
+          <button type="button" data-v="median" aria-pressed="true">가운데 1회</button><button type="button" data-v="p90" aria-pressed="false">나쁜 쪽 10% 1회</button>
+        </div>
+        <label class="check"><input type="checkbox" id="showEnds"> <span>500회 끝난 자리</span></label>
+      </div>
+      <p class="rule" id="rule"></p>
+    </section>
+
+    <section class="more" aria-labelledby="readTitle">
+      <h2 id="readTitle">이 결과를 읽는 법</h2>
+      <div class="how">
+        <div><h3>벨트의 판단은 실제 코드입니다</h3><p>경로 기록, 되짚기, 진동은 벨트에 들어가는 코드를 PC에서 그대로 돌렸습니다. 이 화면은 그 결과를 재생할 뿐 새로 계산하지 않습니다.</p></div>
+        <div><h3>사람과 건물은 가정입니다</h3><p>걸음, 진동 인지, 벽을 더듬는 행동은 아직 재지 않은 값입니다. 그래서 숫자는 실제 성공률이 아니라 조건끼리 비교하는 데만 씁니다.</p></div>
+        <div><h3>벨트의 도착 알림만 믿지 않습니다</h3><p>성공은 벨트가 도착을 알리고 진짜 위치도 출발점에서 1.5 m 안일 때입니다. 알렸지만 더 멀면 잘못된 도착, 끝까지 알림이 없으면 미도착입니다.</p></div>
+      </div>
+    </section>
+
+    <section class="more" aria-labelledby="cmpTitle">
+      <h2 id="cmpTitle">조건을 바꾸면 <small>[가정 포함]</small></h2>
+      <p class="lead">따로 적지 않으면 보정 후 벨트이고, 줄마다 같은 난수로 걸었습니다. 거리는 모두 출발점까지의 진짜 거리입니다. 전체는 미도착까지 넣은 500회가 멈춘 자리에서, 도착만은 벨트가 도착을 알린 시험에서 쟀습니다.</p>
+      <div class="cmp" id="compare"></div>
+    </section>
+
+    <details class="dev more">
+      <summary>입력값과 출처 전체 보기</summary>
+      <p class="muted" id="inputNote"></p>
+      <div class="scroll"><table class="inputs"><thead><tr><th scope="col">값</th><th scope="col">출처</th><th scope="col">설명</th></tr></thead><tbody id="inputs"></tbody></table></div>
+    </details>
+  </main>
+
+  <footer class="foot">가상 건물에서 돌린 시뮬레이션입니다. 실제 화재 현장의 성공률이나 안전을 뜻하지 않습니다.</footer>
+  <script type="module" src="./src/simulator.js"></script>
+</body>
+</html>
