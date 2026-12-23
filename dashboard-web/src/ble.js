@@ -41,7 +41,7 @@ export function isUserCancel(err) {
  * 진행 중이던 연결은 완료 즉시 끊고, 상태나 줄을 내보내지 않는다.
  * bluetooth는 시험용 가짜를 넣을 수 있다.
  */
-export function createBleLink({ onLine, onStatus, onWriteError, bluetooth }) {
+export function createBleLink({ onLine, onStatus, onSend, onWriteError, bluetooth }) {
   let device = null;
   let rxChar = null;
   let txChar = null;
@@ -83,6 +83,7 @@ export function createBleLink({ onLine, onStatus, onWriteError, bluetooth }) {
   async function send(cmd) {
     const payload = encodeCommand(cmd);
     if (!rxChar) return false;
+    if (onSend) onSend(cmd);
     await enqueue(payload);
     return true;
   }

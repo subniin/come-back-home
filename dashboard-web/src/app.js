@@ -4,6 +4,7 @@ import { createCalPanel } from './calPanel.js';
 import { createBelt3d, STAGE_NAMES } from './belt3d.js';
 import { freshness, PHASE_LABEL } from './copy.js';
 import { guideDir, headline } from './headline.js';
+import { createLogPanel, download } from './logPanel.js';
 import { createPlayer, createRecorder, createSimulator, readRecording, saveText } from './replay.js';
 import { createStore, MOTOR_NAMES, STRONG_DUTY, TIMELINE_MS } from './store.js';
 
@@ -12,6 +13,7 @@ const store = createStore();
 const recorder = createRecorder();
 const banner = createBanner();
 let cal; // 보정 패널. 아래에서 만든다
+let tlog; // 테스트 로그. 아래에서 만든다
 
 let player = null;
 let sim = null;
@@ -37,12 +39,14 @@ try {
 const ble = createBleLink({
   onLine(line, recvAt) {
     if (store.state.mode !== 'live') return;
+    tlog.line(line, recvAt);
     recorder.add(line, recvAt);
     store.onLine(line, recvAt);
     cal.ingest(line);
   },
   onStatus(text) {
     lastBleStatus = text;
+    if (store.state.mode === 'live') tlog.link(text);
     if (text === '연결됨') {
       // 다른 모드로 넘어간 뒤 늦게 끝난 연결은 받지 않는다.
       if (store.state.mode !== 'live') {
@@ -56,16 +60,20 @@ const ble = createBleLink({
       store.setMode('live');
       store.onConnect({ deviceId: id, keepPhase });
       recorder.setSource('live');
+      if (tlog.recording) setTimeout(() => sendCommand('CAL')); // 기록 중 (재)연결: 보정값을 다시 물어 남긴다
     }
     if ((text === '끊김' || text === '해제') && store.state.mode === 'live') store.onDisconnect();
     if (text === '재연결 중' || text === '연결 중') store.onConnecting();
   },
+  onSend: (cmd) => tlog.sent(cmd),
   onWriteError(err) {
+    tlog.sendError(err);
     warn(`명령을 보내지 못했어요: ${err.message || err}`);
   },
 });
 
 function setMode(mode) {
+  tlog.leave();
   store.setMode(mode);
   store.resetSession();
   cal.reset();
@@ -78,7 +86,10 @@ function feedFrom(source) {
   return (line) => {
     if (store.state.mode !== source) return;
     const now = performance.now();
-    if (source === 'sim') recorder.add(line, now);
+    if (source === 'sim') {
+      tlog.line(line, now);
+      recorder.add(line, now);
+    }
     store.onLine(line, now);
     cal.ingest(line);
   };
@@ -94,6 +105,7 @@ async function sendCommand(cmd) {
   const now = performance.now();
   store.noteCommand(cmd, now);
   if (store.state.mode === 'sim' && sim) {
+    tlog.sent(cmd);
     sim.command(cmd);
     return;
   }
@@ -110,7 +122,15 @@ function warn(text) {
   banner.flash(text, performance.now());
 }
 
-cal = createCalPanel({ $, send: sendCommand, warn });
+tlog = createLogPanel({
+  $,
+  mode: () => store.state.mode,
+  startState: () => ({ connected: commandsAvailable(), phase: store.state.phase, phaseStale: store.state.phaseStale }),
+  send: sendCommand,
+  warn,
+});
+tlog.init();
+cal = createCalPanel({ $, send: sendCommand, warn, onTestBegin: () => tlog.testBegin() });
 cal.init();
 
 // ---- 캔버스 ----
@@ -365,6 +385,7 @@ function render() {
   const can = commandsAvailable();
   document.querySelectorAll('[data-cmd]').forEach((b) => { if (b.disabled === can) b.disabled = !can; });
   cal.setAvailable(can);
+  tlog.render(now, can);
   setText('dockHint', can ? '' : '벨트를 연결하거나 시뮬레이션을 시작하면 쓸 수 있어요');
   // 지금 상태에서 쓸 수 있는 단추만 보인다
   const live = mode === 'live';
@@ -401,6 +422,7 @@ function stopReplay() {
 $('btnConnect').onclick = async () => {
   if (store.state.mode === 'live' && (ble.busy || ble.connected)) return;
   const leavingLocal = store.state.mode !== 'live';
+  if (leavingLocal) tlog.leave();
   stopSim();
   stopReplay();
   if (leavingLocal) {
@@ -448,7 +470,10 @@ $('btnPresent').onclick = () => {
   const on = document.documentElement.classList.toggle('present');
   $('btnPresent').setAttribute('aria-pressed', String(on));
   $('btnPresent').textContent = on ? '기본 화면' : '큰 화면';
-  if (on) window.scrollTo(0, 0);
+  if (on) {
+    window.scrollTo(0, 0);
+    $('logSaved').replaceChildren(); // 앞서 본 저장 안내는 큰 화면으로 가져가지 않는다
+  }
 };
 $('btnResetView').onclick = () => belt.resetView();
 document.querySelectorAll('[data-cmd]').forEach((btn) => {
@@ -482,11 +507,7 @@ $('btnSave').onclick = () => {
     warn('저장할 녹화가 없어요. 연결하거나 시뮬레이션을 켠 뒤 저장하세요');
     return;
   }
-  const blob = new Blob([text], { type: 'application/jsonl' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'come-back-home-log.jsonl';
-  a.click();
+  download(text, 'come-back-home-log.jsonl');
 };
 $('replayFile').onchange = async (ev) => {
   const file = ev.target.files[0];
