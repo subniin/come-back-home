@@ -15,8 +15,10 @@
 ## 다시 계산하기
 
 ```sh
-sh simulator/run.sh    # g++만 필요. 빌드 → 시험 → dashboard-web/sim/ 갱신. 시험이 실패하면 결과를 바꾸지 않는다
+sh simulator/run.sh    # 빌드 → C++ 시험 → dashboard-web/sim/ 갱신 → 화면 시험(node가 있을 때만)
 ```
+
+g++가 필요하다. C++ 시험이 실패하면 결과를 바꾸지 않는다. 화면 시험은 결과를 쓴 뒤에 돈다.
 
 값은 [inputs.txt](inputs.txt)에서만 고친다. 줄마다 출처(실측, 자료, 임시, 기준)를 적는다.
 같은 입력과 같은 벨트 코드면 결과 파일도 같다. 벨트 코드를 고치면 다시 계산해야 하며, 어느 코드로 계산했는지는
@@ -40,7 +42,7 @@ sh simulator/run.sh    # g++만 필요. 빌드 → 시험 → dashboard-web/sim/
 보정 후는 사람마다 직선 10 m를 세 번 `TEST`로 걷고, 벨트가 낸 `STEP`, `TESTSUM` 줄을 대시보드 보정 패널과 같은 계산
 (`calibration.h`, 원본은 `dashboard-web/src/calibration.js`)에 넣어 `STEPLEN`과 `HEADOFF`를 정한 것이다. 두 계산이 같은지는
 `dashboard-web/test/simCalibration.json`으로 `node --test`가 확인한다. 패널이 빼는 시험은 여기서도 빼고, 남는 시험이 없으면 벨트
-기본값을 쓴다. 보정 뒤 센싱 앱을 다시 켠다고 보아 시작 방향 오차는 새로 뽑는다.
+기본값을 쓴다. 진입 걸음이 정확히 0.6초마다여서 0.3초 뒤의 중복 걸음은 패널의 이상치 기준(중앙값의 0.5배 미만)에 걸리지 않는다. 보정 뒤 센싱 앱을 다시 켠다고 보아 시작 방향 오차는 새로 뽑는다.
 
 ## 센싱 폰 로그 넣기
 
