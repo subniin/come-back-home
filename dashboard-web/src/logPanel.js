@@ -3,6 +3,7 @@ import { parseStep } from './lineProtocol.js';
 
 const LAST_KEY = 'cbh.testlog.last';
 const NO_KEY = 'cbh.testlog.no';
+const MARK_KEY = 'cbh.testlog.unstored';
 
 const readJson = (key) => {
   try {
@@ -90,9 +91,11 @@ const fold = (title, form) => {
  * mode(): 지금 화면 모드, startState(): 시작 때 화면이 아는 상태, send(cmd): 명령 전송
  */
 export function createLogPanel({ $, mode, startState, send, warn }) {
-  const store = createLogStore();
+  const store = createLogStore(onTrouble);
   let cur = null; // 기록 중: { run, entries, t0, points, release, auto }
-  let last = null; // 방금 끝난 기록의 줄. 브라우저 보관이 실패해도 다시 저장할 수 있게
+  const held = new Map(); // 끝났지만 아직 다 보관하지 못한 기록의 줄. 보관이 늦거나 실패해도 다시 저장할 수 있게
+  const pending = new Map(); // 보관을 기다리는 기록 → 그 약속
+  const rows = new Map(); // 기록 id → 목록 줄 다시 그리기
   let wake = null;
   let unsaved = 0;
 
@@ -102,7 +105,7 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
     writeJson(LAST_KEY, Object.fromEntries(PRE.filter((f) => f.keep).map((f) => [f.key, info[f.key]])));
     if (cur) {
       cur.run.info = info;
-      keep(store.putRun(cur.run), cur.run);
+      put(cur.run);
     }
   };
   const mainForm = buildForm(PRE.filter((f) => !f.fold), onPre);
@@ -114,13 +117,39 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
     moreForm.set(info);
   }
 
-  /** 브라우저 보관 실패는 기록을 멈추지 않는다. 메모리의 줄로 파일은 온전히 저장된다 */
+  /** 다 보관하지 못한 기록을 따로 적어 둔다(바로 써지는 localStorage). closed: 화면이 닫히는 순간의 값이라 받은 줄 수가 정확하다 */
+  function mark(run, closed = false) {
+    if (!run.removed) writeJson(MARK_KEY, { ...readJson(MARK_KEY), [run.id]: { ...run, closed } });
+  }
+  function unmark(id) {
+    const { [id]: gone, ...rest } = readJson(MARK_KEY);
+    if (gone) writeJson(MARK_KEY, rest);
+  }
+
+  /** 보관이 끝나면 풀리는 약속을 지켜본다. 보관 실패는 기록을 멈추지 않고, 메모리의 줄로 파일은 온전히 저장된다 */
   function keep(promise, run) {
-    promise.catch((err) => {
-      if (run.storageError) return;
-      run.storageError = true;
-      warn(`브라우저에 보관하지 못했어요. 화면을 닫지 말고 로그를 멈춰 파일로 저장하세요 (${err.message || err})`);
+    if (pending.get(run) === promise) return;
+    pending.set(run, promise);
+    promise.then(() => {
+      if (pending.get(run) !== promise) return;
+      pending.delete(run);
+      if (run !== cur?.run) held.delete(run.id);
+      if (run.storageError || run.marked) unmark(run.id);
+      run.storageError = run.marked = false;
+      rows.get(run.id)?.();
     });
+  }
+  function put(run) {
+    keep(store.putRun(run), run);
+    if (run.storageError) mark(run);
+  }
+  function onTrouble(err) {
+    for (const run of pending.keys()) {
+      run.storageError = true;
+      mark(run);
+      rows.get(run.id)?.();
+    }
+    warn(`브라우저에 보관하지 못했어요. 계속 다시 시도해요. 화면을 닫지 말고 로그를 멈춰 파일로 저장하세요 (${err.message || err})`);
   }
 
   function add(entry) {
@@ -161,8 +190,8 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
     cur = { run, entries: [], t0: performance.now(), points: 0, release: null, auto: auto ? 'waiting' : null };
     const mine = cur;
     // 이 탭이 살아 있는 동안 잠금을 쥔다. 다른 탭은 잠금이 풀린 뒤에만 이 기록을 '중단된 기록'으로 본다
-    navigator.locks?.request(`cbh-log-${run.id}`, () => new Promise((r) => { mine.release = r; if (cur !== mine) r(); }));
-    keep(store.putRun(run), run);
+    navigator.locks?.request(`cbh-log-${run.id}`, () => new Promise((r) => { mine.release = r; if (mine.stored) r(); }));
+    keep(store.addRun(run), run);
     navigator.storage?.persist?.().catch(() => {});
     lockScreen();
     $('logSaved').replaceChildren();
@@ -173,19 +202,29 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
   function finish() {
     const done = cur;
     cur = null;
-    done.release?.();
     wake?.release();
     wake = null;
     fillPre(); // 센싱 앱·폰 다시 달기 칸은 다음 테스트를 위해 비운다
     return done;
   }
 
+  /** 잠금은 보관이 끝난 뒤에 푼다. 먼저 풀면 다른 탭이 아직 덜 써진 기록을 중단된 기록으로 덮어쓴다 */
+  function unlockWhenStored(done, promise) {
+    promise.then(() => {
+      done.stored = true;
+      done.release?.();
+    });
+  }
+
   function stop() {
     if (!cur) return;
     cur.run.durationMs = Math.round(performance.now() - cur.t0);
-    const { run, entries } = finish();
-    last = { id: run.id, entries };
+    const done = finish();
+    const { run, entries } = done;
+    if (!run.claimed) run.tag = run.id.slice(-4); // 차수를 확정하기 전에 멈췄다. 이름이 겹치지 않게 한다
+    held.set(run.id, entries);
     save(run, entries);
+    unlockWhenStored(done, pending.get(run));
     const row = addRow(run);
     row.querySelector('details').open = true;
     row.querySelector('details').before(el('p', 'muted', '센싱 폰의 Android/data/com.comebackhome.sensor/files/logs 폴더에서 이 시각의 sensors.csv와 events.csv도 복사하세요.'));
@@ -196,7 +235,7 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
     if (run.dirty || !run.rev) run.rev++;
     run.dirty = false;
     download(toFileText(run, entries), fileName(run));
-    keep(store.putRun(run), run);
+    put(run);
   }
 
   function showSaved(run) {
@@ -205,6 +244,14 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
     const p = el('p', '', `저장: ${fileName(run)} `);
     p.append(a);
     $('logSaved').replaceChildren(p);
+  }
+
+  function discard(run) {
+    run.removed = true;
+    unmark(run.id);
+    held.delete(run.id);
+    rows.delete(run.id);
+    keep(store.remove(run.id), run);
   }
 
   // ---- 기록 목록 ----
@@ -218,10 +265,10 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
     const facts = el('p', 'muted');
     const saveBtn = button('', async () => {
       try {
-        const entries = last?.id === run.id ? last.entries : await store.entries(run.id);
+        const entries = held.get(run.id) || await store.entries(run.id);
         const kept = entries.filter((e) => e.line != null).length;
         if (kept < run.lines) {
-          run.storageError = true; // 파일 머리말에도 남는다
+          run.missing = { possible: true, lines: run.lines - kept }; // 파일 머리말에도 남는다
           warn(`브라우저에 ${run.lines}줄 중 ${kept}줄만 남아 있어요. 멈출 때 받은 파일을 지우지 마세요`);
         }
         if (!run.rev) unsaved--;
@@ -237,8 +284,15 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
       facts.textContent = [
         run.interrupted ? '화면이 닫혀 중단된 기록' : null, clock(run.durationMs), `${run.lines}줄`, `걸음 ${run.steps}`,
         i.distanceM != null ? `${i.distanceM} m` : null, i.result,
+        run.lines ? null : '받은 줄이 없어 재생으로는 열 수 없어요',
       ].filter(Boolean).join(' · ');
-      state.textContent = !run.rev ? '아직 파일로 저장하지 않았어요' : run.dirty ? '고친 값이 아직 파일에 없어요' : '';
+      const m = run.missing;
+      state.textContent = [
+        !run.rev ? '아직 파일로 저장하지 않았어요.' : run.dirty ? '고친 값이 아직 파일에 없어요.' : '',
+        run.storageError ? '브라우저에 보관하지 못했어요. 받은 파일을 지우지 마세요.' : '',
+        !m?.possible ? '' : m.lines == null ? '마지막 순간의 줄이 빠졌을 수 있어요.'
+          : `브라우저 보관본에서 마지막 ${m.lines}줄이 빠졌어요.${run.interrupted ? '' : ' 멈출 때 받은 파일을 쓰세요.'}`,
+      ].filter(Boolean).join(' ');
       saveBtn.textContent = !run.rev ? '파일로 저장' : run.dirty ? '채운 값으로 다시 저장' : '다시 내려받기';
       saveBtn.classList.toggle('primary', !run.rev || !!run.dirty);
     }
@@ -246,7 +300,7 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
     const edit = () => {
       run.info = cleanInfo({ ...post.read(), ...pre.read() });
       run.dirty = true;
-      keep(store.putRun(run), run);
+      put(run);
       update();
     };
     const post = buildForm(FIELDS.filter((f) => f.post), edit);
@@ -263,7 +317,7 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
     const del = button('삭제', () => row.replaceChildren(
       el('span', '', '이 기록을 지울까요?'),
       button('지우기', () => {
-        keep(store.remove(run.id), run);
+        discard(run);
         if (!run.rev) unsaved--;
         li.remove();
         updateEmpty();
@@ -273,6 +327,7 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
     row.append(saveBtn, del);
     li.append(title, facts, state, info, row);
     update();
+    rows.set(run.id, update);
     $('logList').prepend(li);
     updateEmpty();
     return li;
@@ -280,17 +335,25 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
 
   /** 끝맺지 못한 기록(새로고침, 탭 종료)은 남은 줄로 끝을 맺어 목록에 올린다 */
   async function recover(id) {
-    const run = await store.getRun(id);
+    const kept = await store.getRun(id).catch(() => null);
+    const note = readJson(MARK_KEY)[id]; // 다 보관하지 못하고 닫힌 기록의 마지막 상태
+    const run = note && kept?.durationMs == null ? note : kept;
     if (!run) return;
+    run.claimed = true;
+    run.storageError = false;
+    run.marked = !!note;
+    const entries = run.durationMs == null || note ? await store.entries(id).catch(() => []) : null;
+    const lines = entries?.filter((e) => e.line != null).length;
     if (run.durationMs == null) {
-      const entries = await store.entries(id);
       const tail = entries[entries.length - 1];
       run.durationMs = Math.round(tail ? tail.t ?? tail.at : 0);
-      run.lines = entries.filter((e) => e.line != null).length;
+      const lost = note?.closed && note.lines >= lines ? note.lines - lines : null;
+      run.missing = { possible: lost !== 0, lines: lost };
+      run.lines = lines;
       run.steps = entries.filter((e) => parseStep(e.line)).length;
       run.interrupted = true;
-      await store.putRun(run);
-    }
+    } else if (entries && lines < run.lines) run.missing = { possible: true, lines: run.lines - lines };
+    if (entries) put(run);
     if (!run.rev) unsaved++;
     addRow(run);
   }
@@ -304,16 +367,26 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
     $('btnPointUndo').onclick = () => event('point_undo', { n: cur.points-- });
     document.addEventListener('visibilitychange', () => {
       event('page', { state: document.visibilityState });
+      store.flush();
       if (cur && document.visibilityState === 'visible') lockScreen();
     });
+    addEventListener('beforeunload', (e) => {
+      if (cur) e.preventDefault(); // 기록 중 닫기는 브라우저가 한 번 묻는다
+    });
+    addEventListener('pagehide', () => {
+      for (const run of new Set([...pending.keys(), ...(cur ? [cur.run] : [])])) mark(run, true);
+    });
+    const notes = readJson(MARK_KEY);
+    const found = { ...notes };
     try {
-      for (const run of (await store.listRuns()).sort((a, b) => a.startedAt - b.startedAt)) {
-        if (run.id === cur?.run.id) continue;
-        if (run.durationMs != null || !navigator.locks) await recover(run.id);
-        else navigator.locks.request(`cbh-log-${run.id}`, () => recover(run.id));
-      }
+      for (const run of await store.listRuns()) found[run.id] = run;
     } catch (err) {
       warn(`보관한 로그를 읽지 못했어요. 멈출 때 받은 파일을 꼭 챙기세요 (${err.message || err})`);
+    }
+    for (const run of Object.values(found).sort((a, b) => a.startedAt - b.startedAt)) {
+      if (run.id === cur?.run.id) continue;
+      if ((run.durationMs != null && !notes[run.id]) || !navigator.locks) await recover(run.id);
+      else navigator.locks.request(`cbh-log-${run.id}`, () => recover(run.id));
     }
     updateEmpty();
   }
@@ -340,8 +413,9 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
         cur.auto = 'ending';
         setTimeout(() => { if (cur === mine) stop(); }, 500); // 바로 뒤따르는 PHASE,IDLE까지 담는다
       } else if (cur.auto === 'waiting' && /^ERR,(BUSY,TEST,|unknown command: TEST)/.test(line)) {
-        const { run } = finish(); // 벨트가 테스트를 거절했다. 이유는 보정 패널이 알린다
-        keep(store.remove(run.id), run);
+        const done = finish(); // 벨트가 테스트를 거절했다. 이유는 보정 패널이 알린다
+        discard(done.run);
+        unlockWhenStored(done, pending.get(done.run));
       }
     },
     link: (state) => event('link', { state }),

@@ -520,7 +520,7 @@ body::before {
 .rec-saved { grid-column: 1 / -1; }
 .rec-saved .muted { margin-top: 0.1rem; }
 .rec-saved:empty { display: none; }
-.present .rec:not(.on), .present .rec a { display: none; }
+.present .rec:not(.on, :has(.rec-saved p)), .present .rec a { display: none; }
 @media (hover: hover) and (pointer: fine) {
   #btnLog:hover:not(:disabled) { background: #fff; }
 }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createBleLink } from '../src/ble.js';
 import { readRecording } from '../src/replay.js';
-import { cleanInfo, eventEntry, fileName, lineEntry, livePoints, toFileText } from '../src/testLog.js';
+import { claimNumber, cleanInfo, createWriteQueue, eventEntry, fileName, lineEntry, livePoints, toFileText } from '../src/testLog.js';
 
 const at = new Date(2026, 11, 23, 15, 30, 5).getTime();
 const mkRun = (over = {}) => ({
@@ -85,4 +85,36 @@ test('연결 직후 자동으로 보내는 명령까지 onSend로 알린다', as
   await link.connect();
   await link.send('CAL');
   assert.deepEqual(sent, ['TRACK ON', 'STATUS', 'CAL']);
+});
+
+test('보관 대기열: 실패한 묶음을 순서대로, 겹치지 않게 다시 쓴다', async () => {
+  const disk = [];
+  let fail = 4;
+  let trouble = 0;
+  const q = createWriteQueue(async (batch) => {
+    await null;
+    if (fail-- > 0) throw new Error('시험');
+    disk.push(...batch);
+  }, () => trouble++, [1]);
+  const p = q.push(1);
+  q.push(2);
+  await new Promise((r) => setTimeout(r, 2));
+  q.push(3);
+  await p;
+  assert.deepEqual(disk, [1, 2, 3]);
+  assert.equal(trouble, 1);
+  await q.push(4);
+  assert.deepEqual(disk, [1, 2, 3, 4]);
+});
+
+test('차수는 같은 날 같은 출처의 다른 기록보다 크다', () => {
+  const run = mkRun({ id: 'new', no: 1 });
+  const day = 86400000;
+  assert.equal(claimNumber(run, []), 1);
+  assert.equal(claimNumber(run, [run, mkRun({ id: 'a', no: 4 }), mkRun({ id: 'b', no: 9, source: 'sim' }), mkRun({ id: 'c', no: 12, startedAt: at - day })]), 5);
+});
+
+test('빠진 줄은 머리말에 남긴다', () => {
+  assert.deepEqual(parse(toFileText(mkRun(), []))[0].missing, { possible: false, lines: 0 });
+  assert.deepEqual(parse(toFileText(mkRun({ missing: { possible: true, lines: null } }), []))[0].missing, { possible: true, lines: null });
 });

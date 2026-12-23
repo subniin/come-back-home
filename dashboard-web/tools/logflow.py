@@ -1,13 +1,14 @@
 """테스트 로그 점검. 개발용. 가짜 Web Bluetooth로 실시간 모드를 돌린다(실제 벨트·시리얼은 쓰지 않는다).
 
-python tools/logflow.py <출력 폴더>
+python tools/logflow.py <출력 폴더> [--only=phone,wide,nostore,robust] [--root=<다른 dashboard-web>]
 시작 → 지점 → 끊김·재연결 → 멈춤 → 파일 → 결과 채워 다시 저장 → 재생, 새로고침 복구, 탭 두 개, 보정 테스트 연동, 삭제, 보관 실패, 긴 기록
 """
 import asyncio, functools, http.server, json, re, socketserver, sys, threading
 from pathlib import Path
 from playwright.async_api import async_playwright
 
-ROOT = Path(__file__).resolve().parent.parent
+OPT = dict(a[2:].split('=', 1) for a in sys.argv[2:])
+ROOT = Path(OPT.get('root', Path(__file__).resolve().parent.parent))
 OUT = Path(sys.argv[1]); OUT.mkdir(parents=True, exist_ok=True)
 class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -46,6 +47,9 @@ async def new_page(ctx, errs):
     g.on('console', lambda m: errs.append(m.text[:200]) if m.type == 'error' else None)
     g.on('pageerror', lambda e: errs.append(str(e)[:200]))
     g.on('request', lambda r: errs.append('external ' + r.url) if not r.url.startswith((URL, 'data:', 'blob:')) else None)
+    g.asked = []  # 기록 중 닫기 확인
+    async def dialog(d): g.asked.append(d.type); await d.accept()
+    g.on('dialog', dialog)
     await g.goto(URL); await g.wait_for_function('window.__cbh')
     return g
 
@@ -190,7 +194,7 @@ async def wide(b, errs):
         await g.evaluate("""() => new Promise((ok) => { const r = indexedDB.open('cbh.testlog'); r.onsuccess = () => { const t = r.result.transaction('entries', 'readwrite'); const s = t.objectStore('entries');
           s.getAllKeys().onsuccess = (e) => { for (const k of e.target.result.filter((k) => k[1] > 5000 && k[1] < 5100)) s.delete(k); }; t.oncomplete = ok; }; })""")
         _, hp, _, _ = await saving(g, lambda: g.locator('#logList li').first.locator('.row button').first.click())
-        ok('모자란 보관본을 알림', hp['storageError'] and '남아 있어요' in (await g.inner_text('#warnBanner') or await g.wait_for_function("warnBanner.textContent") and await g.inner_text('#warnBanner')))
+        ok('모자란 보관본을 알림', hp['missing'] == {'possible': True, 'lines': 99} and '남아 있어요' in (await g.inner_text('#warnBanner') or await g.wait_for_function("warnBanner.textContent") and await g.inner_text('#warnBanner')))
         n, h, _, _ = await saving(g, lambda: g.click('#btnLog')); ok('시뮬레이션 표시', n.endswith('_기타_01_SIM.jsonl') and h['source'] == 'sim', n)
         await ctx.close()
 
@@ -200,7 +204,78 @@ async def nostore(b, errs):
         g = await new_page(ctx, errs); await g.click('#btnSim'); await g.click('#btnLog'); await g.evaluate("window.__cbh.send('SIM STEP 0 4')")
         await g.wait_for_function("warnBanner.textContent.includes('보관하지 못했어요')", timeout=8000); ok('보관 실패를 알림', True)
         _, h, _, _ = await saving(g, lambda: g.click('#btnLog')); ok('보관 실패여도 파일 저장', h['counts']['steps'] == 4 and h['storageError'], h['counts'])
+        # 큰 화면에서도 저장 안내가 보인다. 받은 줄이 없는 기록은 목록에서 알린다
+        await g.click('#btnPresent'); ok('큰 화면: 대기 중에는 숨김', not await g.is_visible('#rec'))
+        await g.click('#btnPresent'); await g.click('#btnLog'); await g.click('#btnPresent'); await saving(g, lambda: g.click('#btnLog')); ok('큰 화면: 멈춘 뒤 저장 안내', await g.is_visible('#logSaved p'))
+        await g.click('#btnPresent'); await g.click('#btnDisconnect'); await g.click('#btnLog'); await saving(g, lambda: g.click('#btnLog'))
+        ok('줄 없는 기록 안내', '재생으로는 열 수 없어요' in await g.locator('#logList li').first.inner_text())
         await ctx.close()
+
+# 보관이 느리거나 실패할 때, 탭이 여럿일 때 기록이 빠지거나 덮이지 않는지
+FAILPUT = """(() => { window.__fail = 0; const put = IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put = function (...a) { if (window.__fail > 0) { window.__fail--; throw new DOMException('시험용 실패', 'UnknownError'); } return put.apply(this, a); }; })()"""
+DB = """() => new Promise((ok) => { const r = indexedDB.open('cbh.testlog'); r.onsuccess = () => { const t = r.result.transaction(['runs', 'entries']); const a = t.objectStore('runs').getAll(); const b = t.objectStore('entries').getAll();
+  t.oncomplete = () => { r.result.close(); ok({ runs: a.result, entries: b.result }); }; }; })"""
+# 다른 탭이 쓰기 트랜잭션을 ms 동안 쥐어 저장소를 느리게 만든다
+BLOCK = """(ms) => new Promise((ok) => { const r = indexedDB.open('cbh.testlog'); r.onsuccess = () => { const t = r.result.transaction(['runs', 'entries'], 'readwrite'); const s = t.objectStore('runs'); const end = performance.now() + ms;
+  const spin = () => { s.count().onsuccess = () => { if (performance.now() < end) spin(); }; }; spin(); t.oncomplete = () => r.result.close(); setTimeout(ok, 50); }; })"""
+async def robust(b, errs):
+        async def begin(ctx):
+            g = await new_page(ctx, errs); await g.click('#btnConnect'); await g.wait_for_function('window.__cbh.snapshot().connected'); await g.click('#btnLog'); await g.wait_for_timeout(300); return g
+        async def fresh():
+            ctx = await ctx_of(b, 390, 844); await ctx.add_init_script(FAILPUT); return ctx
+        async def quick(g):
+            t = asyncio.get_running_loop().time(); got = await saving(g, lambda: g.click('#btnLog')); return got, asyncio.get_running_loop().time() - t
+
+        # 2. 잠깐 실패하면 순서대로 다시 쓴다
+        ctx = await fresh(); g = await begin(ctx)
+        await g.evaluate('window.__fail = 2; window.__belt.walk(5)'); await g.wait_for_timeout(300); await g.evaluate('window.__belt.walk(5)')
+        (_, h, rows, _), _ = await quick(g); await g.wait_for_timeout(1500)
+        d = await g.evaluate(DB); ok('일시 실패 뒤 보관본 = 파일(순서·중복·빠짐 없음)', [e['e'] for e in d['entries']] == rows, (len(d['entries']), len(rows)))
+        await ctx.close()
+
+        # 2. 끝내 실패: 파일은 바로, 목록과 다시 연 화면에 표시
+        ctx = await fresh(); g = await begin(ctx)
+        await g.evaluate('window.__fail = 1e9; window.__belt.walk(5)'); await g.wait_for_function("logStatus.textContent.includes('보관 안 됨')", timeout=8000)
+        (_, h, rows, _), sec = await quick(g); ok('보관 실패 중에도 멈추면 바로 온전한 파일', h['counts']['steps'] == 5 and sec < 2, (h['counts'], sec))
+        ok('목록에 보관 실패 표시', '보관' in await g.locator('#logList li .tlog-state').first.inner_text())
+        await g.wait_for_timeout(300); await g.reload(); await rows_are(g, 1)
+        ok('다시 열어도 보관 실패 표시', '보관' in await g.locator('#logList li .tlog-state').first.inner_text(), await g.locator('#logList li').first.inner_text())
+        await ctx.close()
+
+        # 1. 저장소가 밀린 채 새로고침: 빠졌을 수 있음을 화면과 파일에 남긴다
+        ctx = await fresh(); g = await begin(ctx); c = await ctx.new_page(); await c.goto(URL + 'package.json')
+        await g.bring_to_front(); await g.evaluate('window.__belt.walk(3)'); await g.wait_for_timeout(300)
+        await c.evaluate(BLOCK, 2500); await g.evaluate('window.__belt.walk(20)'); await g.reload()
+        ok('기록 중 닫기 전에 브라우저 확인', g.asked == ['beforeunload'], g.asked)
+        await rows_are(g, 1); text = await g.locator('#logList li').first.inner_text()
+        _, h, _, _ = await saving(g, lambda: g.locator('#logList li .row button').first.click())
+        print('     새로고침 뒤 남은 걸음', h['counts']['steps'], '/ 23')
+        lost = (23 - h['counts']['steps']) * 3
+        ok('빠진 줄 수를 화면에 표시', lost == 0 or f'마지막 {lost}줄이 빠졌어요' in text, text)
+        ok('빠진 줄 수를 파일에 표시', h.get('missing') == {'possible': lost > 0, 'lines': lost}, h.get('missing'))
+        await ctx.close()
+        # 닫히는 순간을 알 수 없는 강제 종료: 수를 지어내지 않고 null
+        ctx = await fresh(); g = await begin(ctx); await g.evaluate('window.__belt.walk(3)'); await g.wait_for_timeout(400)
+        cdp = await ctx.new_cdp_session(g); crashed = asyncio.create_task(cdp.send('Page.crash')); await asyncio.sleep(1); crashed.cancel()
+        g = await new_page(ctx, errs); await rows_are(g, 1); text = await g.locator('#logList li').first.inner_text()
+        _, h, _, _ = await saving(g, lambda: g.locator('#logList li .row button').first.click())
+        ok('강제 종료: 빠졌을 수 있음 표시, 모르는 수는 null', '빠졌을 수' in text and h.get('missing') == {'possible': True, 'lines': None} and h['counts']['steps'] == 3, (text, h.get('missing')))
+        await ctx.close()
+
+        # 3. 보관이 밀린 채 멈춤: 파일은 바로, 다른 탭은 중단된 기록으로 덮지 않는다
+        ctx = await fresh(); g = await begin(ctx); g2 = await new_page(ctx, errs); await g2.wait_for_timeout(300); c = await ctx.new_page(); await c.goto(URL + 'package.json')
+        await g.bring_to_front(); await c.evaluate(BLOCK, 2500); await g.evaluate('window.__belt.walk(4)')
+        (_, h, rows, _), sec = await quick(g); ok('보관이 느려도 멈추면 바로 파일', h['counts']['steps'] == 4 and sec < 2, (h['counts'], sec))
+        await rows_are(g2, 1); await g2.wait_for_timeout(500); d = await g.evaluate(DB)
+        ok('다른 탭이 끝난 기록을 중단으로 덮지 않음', not d['runs'][0].get('interrupted') and '중단' not in await g2.locator('#logList li').first.inner_text(), d['runs'][0])
+        ok('덮이지 않은 보관본 = 파일', [e['e'] for e in d['entries']] == rows and d['runs'][0]['rev'] == 1)
+        await ctx.close()
+
+        # 4. 탭 두 개가 동시에 시작. localStorage는 탭(프로세스) 사이에 늦게 퍼지므로 옛 값을 읽는 상황을 만든다
+        ctx = await fresh(); await ctx.add_init_script("const get = Storage.prototype.getItem; Storage.prototype.getItem = function (k) { return k === 'cbh.testlog.no' ? null : get.call(this, k); }")
+        a, c = await begin(ctx), await begin(ctx); (n1, h1, _, _), _ = await quick(a); (n2, h2, _, _), _ = await quick(c)
+        ok('동시에 시작한 두 탭의 차수가 다름', h1['number'] != h2['number'] and n1 != n2, (n1, n2)); await ctx.close()
 
 async def main():
     async with async_playwright() as p:
@@ -209,7 +284,11 @@ async def main():
         async def run(fn):
             b = await p.chromium.launch(channel='chrome', headless=True, args=['--use-angle=d3d11', '--hide-scrollbars'])
             await fn(b, errs); await b.close()
-        await asyncio.gather(run(phone), run(wide), run(nostore))
+        tests = {'phone': phone, 'wide': wide, 'nostore': nostore, 'robust': robust}
+        two = asyncio.Semaphore(2)  # 브라우저는 한 번에 두 개까지
+        async def one(k):
+            async with two: await run(tests[k])
+        await asyncio.gather(*[one(k) for k in OPT.get('only', ','.join(tests)).split(',')])
         ok('콘솔 오류·외부 요청 없음', not errs, errs)
     print('실패:', FAILS or '없음'); sys.exit(bool(FAILS))
 

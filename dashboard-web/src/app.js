@@ -470,7 +470,10 @@ $('btnPresent').onclick = () => {
   const on = document.documentElement.classList.toggle('present');
   $('btnPresent').setAttribute('aria-pressed', String(on));
   $('btnPresent').textContent = on ? '기본 화면' : '큰 화면';
-  if (on) window.scrollTo(0, 0);
+  if (on) {
+    window.scrollTo(0, 0);
+    $('logSaved').replaceChildren(); // 앞서 본 저장 안내는 큰 화면으로 가져가지 않는다
+  }
 };
 $('btnResetView').onclick = () => belt.resetView();
 document.querySelectorAll('[data-cmd]').forEach((btn) => {

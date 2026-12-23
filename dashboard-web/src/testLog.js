@@ -53,7 +53,7 @@ export function dayKey(ms) {
 /** 예: 20261223-1530_직선_03.jsonl. 값을 고쳐 다시 저장하면 _v2, 시뮬레이션은 _SIM이 붙는다. */
 export function fileName(run) {
   const d = new Date(run.startedAt);
-  return `${dayKey(run.startedAt)}-${p2(d.getHours())}${p2(d.getMinutes())}_${run.info.kind}_${p2(run.no)}`
+  return `${dayKey(run.startedAt)}-${p2(d.getHours())}${p2(d.getMinutes())}_${run.info.kind}_${p2(run.no)}${run.tag ? `-${run.tag}` : ''}`
     + `${run.source === 'sim' ? '_SIM' : ''}${run.rev > 1 ? `_v${run.rev}` : ''}.jsonl`;
 }
 
@@ -97,6 +97,7 @@ export function toFileText(run, entries) {
     durationMs: run.durationMs,
     interrupted: !!run.interrupted,
     storageError: !!run.storageError,
+    missing: run.missing || { possible: false, lines: 0 }, // 빠진 원문 줄. 수를 알 수 없으면 null
     info: run.info,
     start: run.start,
     calibration, // 벨트가 CAL에 답한 값. 답이 없으면 null
@@ -114,54 +115,108 @@ export function toFileText(run, entries) {
   return encodeJsonl([header, ...entries]);
 }
 
+/**
+ * 쓰기 대기열. 넣은 순서대로 묶어 쓰고, 실패한 묶음은 성공할 때까지 그대로 다시 쓴다(op는 두 번 해도 결과가 같아야 한다).
+ * push()의 약속은 그때까지 넣은 것이 모두 써지면 풀리고, 실패로 끝나지 않는다. 연달아 세 번 실패하면 onTrouble로 알린다.
+ */
+export function createWriteQueue(write, onTrouble = () => {}, delays = [100, 300, 1000, 3000]) {
+  const queue = [];
+  let writing = null;
+  let wake = null;
+  async function drain() {
+    let fails = 0;
+    while (queue.length) {
+      const batch = queue.slice();
+      try {
+        await write(batch);
+        queue.splice(0, batch.length);
+        fails = 0;
+      } catch (err) {
+        fails++;
+        if (fails === 3) onTrouble(err);
+        await new Promise((r) => {
+          wake = r;
+          setTimeout(r, delays[Math.min(fails, delays.length) - 1]);
+        });
+      }
+    }
+    writing = null;
+  }
+  return {
+    push(op) {
+      queue.push(op);
+      return (writing ??= drain());
+    },
+    /** 다시 쓰기를 기다리는 중이면 바로 쓴다 */
+    flush() {
+      wake?.();
+    },
+  };
+}
+
+/** 같은 날 같은 출처의 다른 기록보다 큰 차수 */
+export function claimNumber(run, others) {
+  const same = others.filter((o) => o.id !== run.id && o.source === run.source && dayKey(o.startedAt) === dayKey(run.startedAt));
+  return Math.max(run.no, ...same.map((o) => o.no + 1));
+}
+
 /** IndexedDB 보관. 줄은 받는 즉시 쓰고, 쓰는 동안 온 줄은 묶어서 이어 쓴다(localStorage는 5MB 제한이 있고 매번 통째로 다시 써야 한다). */
-export function createLogStore() {
+export function createLogStore(onTrouble) {
   let opening = null;
-  const open = () => (opening ??= new Promise((ok, no) => {
-    const r = indexedDB.open('cbh.testlog', 1);
-    r.onupgradeneeded = () => {
-      r.result.createObjectStore('runs', { keyPath: 'id' });
-      r.result.createObjectStore('entries', { keyPath: ['run', 'seq'] });
-    };
-    r.onsuccess = () => ok(r.result);
-    r.onerror = () => no(r.error);
-  }));
+  function open() {
+    opening ??= new Promise((ok, no) => {
+      const r = indexedDB.open('cbh.testlog', 1);
+      r.onupgradeneeded = () => {
+        r.result.createObjectStore('runs', { keyPath: 'id' });
+        r.result.createObjectStore('entries', { keyPath: ['run', 'seq'] });
+      };
+      r.onsuccess = () => {
+        r.result.onclose = () => { opening = null; };
+        ok(r.result);
+      };
+      r.onerror = () => no(r.error);
+    });
+    opening.catch(() => { opening = null; }); // 다음에 다시 연다
+    return opening;
+  }
   const range = (id) => IDBKeyRange.bound([id], [id, []]);
   async function tx(mode, fn) {
     const db = await open();
     return new Promise((ok, no) => {
       const t = db.transaction(['runs', 'entries'], mode);
-      const req = fn(t.objectStore('runs'), t.objectStore('entries'));
+      let req;
       t.oncomplete = () => ok(req && req.result);
       t.onerror = t.onabort = () => no(t.error || new Error('보관 실패'));
+      try {
+        req = fn(t.objectStore('runs'), t.objectStore('entries'));
+      } catch (err) {
+        no(err);
+        t.abort(); // 묶음의 앞부분만 남지 않게
+      }
     });
   }
-  let queue = [];
-  let writing = null;
-  async function drain() {
-    while (queue.length) {
-      const batch = queue;
-      queue = [];
-      await tx('readwrite', (_r, entries) => { for (const row of batch) entries.put(row); });
-    }
-  }
+  const { push, flush } = createWriteQueue((batch) => tx('readwrite', (runs, entries) => { for (const op of batch) op(runs, entries); }), onTrouble);
   return {
-    /** 밀린 줄을 다 쓴 뒤에 쓴다. 줄이 모자란데 '끝난 기록'으로 남지 않게 */
-    async putRun(run) {
-      if (writing) await writing.catch(() => {});
-      return tx('readwrite', (runs) => runs.put(run));
-    },
-    putEntry(id, seq, e) {
-      queue.push({ run: id, seq, e });
-      return (writing ??= drain().finally(() => { writing = null; }));
-    },
+    flush,
+    /** 새 기록을 올리면서 차수를 정한다. 한 트랜잭션이라 탭 여러 개가 동시에 시작해도 겹치지 않는다. 이미 파일로 저장했으면 번호를 바꾸지 않는다 */
+    addRun: (run) => push((runs) => {
+      const all = runs.getAll();
+      all.onsuccess = () => {
+        if (run.removed) return;
+        if (!run.rev) run.no = claimNumber(run, all.result);
+        run.claimed = true;
+        try {
+          runs.put(run);
+        } catch {
+          runs.transaction.abort();
+        }
+      };
+    }),
+    putRun: (run) => push((runs) => { if (run.claimed && !run.removed) runs.put(run); }),
+    putEntry: (id, seq, e) => push((_r, entries) => entries.put({ run: id, seq, e })),
+    remove: (id) => push((runs, entries) => { runs.delete(id); entries.delete(range(id)); }),
     listRuns: () => tx('readonly', (runs) => runs.getAll()),
     getRun: (id) => tx('readonly', (runs) => runs.get(id)),
     entries: async (id) => (await tx('readonly', (_r, entries) => entries.getAll(range(id)))).map((x) => x.e),
-    async remove(id) {
-      queue = queue.filter((row) => row.run !== id);
-      if (writing) await writing.catch(() => {});
-      return tx('readwrite', (runs, entries) => { runs.delete(id); entries.delete(range(id)); });
-    },
   };
 }

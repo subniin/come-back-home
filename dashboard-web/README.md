@@ -32,15 +32,15 @@ HAP(모터 출력 보고)가 있는 펌웨어가 필요합니다. 없으면 화�
 
 - 로그 버튼은 벨트에 `CAL`과 `STATUS`(조회)만 보냅니다. `START`·`TEST`·`MARK`는 보내지 않습니다. `DUMP`도 보내지 않습니다. 줄이 많으면 펌웨어 `loop()`를 붙잡아 그동안 8칸짜리 명령 큐가 넘쳐 IMU 줄이 버려질 수 있습니다.
 - **보정 테스트 시작**(보정 패널)은 벨트의 경로 기록을 새로 시작하는 다른 버튼입니다. 누르면 로그도 함께 켜지고, 벨트가 테스트 끝(`TESTLOG,END`)을 알리면 저장합니다. 로그를 직접 켠 상태였다면 직접 멈출 때까지 이어집니다.
-- 기록 중에 새로고침하거나 탭을 닫아도 받은 줄은 브라우저(IndexedDB)에 남습니다(닫기 직전 몇백 ms는 빠질 수 있음). 다시 열면 목록에 "중단된 기록"으로 나오고, 이어서 기록되지는 않습니다. 보관함은 주소(포트 포함)마다 따로입니다.
+- 기록 중에 새로고침하거나 탭을 닫아도 받은 줄은 브라우저(IndexedDB)에 남습니다. 기록 중에 닫으려 하면 브라우저가 한 번 묻습니다. 브라우저 저장소가 밀려 있었다면 마지막 줄이 빠질 수 있고, 그때는 목록과 파일 머리말(`missing`)에 빠진 줄 수를 적습니다. 강제 종료처럼 수를 알 수 없으면 `null`입니다. 보관 쓰기가 실패하면 성공할 때까지 다시 씁니다. 다시 열면 목록에 "중단된 기록"으로 나오고, 이어서 기록되지는 않습니다. 보관함은 주소(포트 포함)마다 따로입니다.
 - 화면 모드를 바꾸면(실시간 ↔ 시뮬레이션 ↔ 재생) 그때까지를 저장하고 끝냅니다. 끊김과 재연결은 기록을 끝내지 않습니다.
-- 차수는 그날의 몇 번째 기록인지입니다(종류와 상관없음, 지워도 다시 쓰지 않음). 시뮬레이션은 따로 세고 `_SIM`이 붙습니다.
+- 차수는 그날의 몇 번째 기록인지입니다(종류와 상관없음, 지워도 다시 쓰지 않음). 시뮬레이션은 따로 세고 `_SIM`이 붙습니다. 브라우저 저장소가 막혀 차수를 확정하지 못하고 멈추면 `_03-k3f9`처럼 짧은 표시가 붙습니다.
 
 파일 형식(`cbh-testlog/1`, JSONL. "재생 파일"에서 그대로 열림):
 
 | 줄 | 내용 |
 |---|---|
-| 첫 줄 | `format`, `info`(테스트 정보. 빈칸은 `null`), `start`(시작 때 연결·단계), `calibration`(벨트의 `CAL` 응답. 없으면 `null`), `points`, `counts`, `dashboard`, `firmware`, `interrupted`, `unavailable`, `units` |
+| 첫 줄 | `format`, `info`(테스트 정보. 빈칸은 `null`), `start`(시작 때 연결·단계), `calibration`(벨트의 `CAL` 응답. 없으면 `null`), `points`, `counts`(`drops`는 뜻하지 않은 끊김만 셈. 직접 누른 연결 끊기는 `link` 줄의 `해제`), `missing`, `dashboard`, `firmware`, `interrupted`, `unavailable`, `units` |
 | `{t, wall, line, source}` | 받은 원문 한 줄. `t`는 시작부터 ms(단조 시계), `wall`은 기기 시계(epoch ms) |
 | `{ev, at, wall, ...}` | `cmd` 보낸 명령, `cmd_error`, `link` 연결 상태, `point`·`point_undo` 지점, `page` 화면 가려짐·보임 |
 
@@ -67,7 +67,7 @@ src/
   testLog.js      테스트 로그 파일 만들기, IndexedDB 보관
   logPanel.js     테스트 로그 버튼, 입력칸, 기록 목록
   store.js ble.js replay.js lineProtocol.js banner.js   원본 그대로 (ble.js는 보낸 명령을 알리는 onSend만 더함, copy.js는 부제 문구 두 개만 줄임)
-test/             node --test (원본 39개 + headline 1개 + gradient 15개 + calibration 10개 + testLog 7개)
+test/             node --test (원본 39개 + headline 1개 + gradient 15개 + calibration 10개 + testLog 10개)
 assets/belt.glb   벨트 모델(2.8MB, KHR_mesh_quantization)
 tex/              웨빙·메시·테이프·플라스틱 질감(model/tex.py), 바닥 그림자
 model/            tex.py(질감, numpy·Pillow), build_d.py(Blender 4.5), kit.py, run.sh
