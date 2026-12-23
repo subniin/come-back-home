@@ -506,3 +506,56 @@ body::before {
 .cal-history { list-style: none; padding: 0; display: grid; gap: 0.4rem; margin-bottom: 0.6rem; font-size: 0.9375rem; color: var(--mut); }
 .cal-history li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .cal-json { width: 100%; padding: 0.5rem; font: 0.75rem/1.4 ui-monospace, Consolas, monospace; }
+
+/* ---- 테스트 로그: 버튼은 강조색(다음 조작)과 빨강(보고된 진동)을 쓰지 않고 글자색으로 채워 눈에 띄게 한다 ---- */
+.rec { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0.35rem 1.25rem; padding-top: min(0.75rem, 1.4dvh); }
+.rec-btns { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+#btnLog, #btnPoint, #btnPointUndo { min-height: min(3.25rem, 8dvh); font-size: 1.125rem; font-weight: 700; }
+#btnLog { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+#btnLog::before { content: ""; display: inline-block; width: 0.7em; height: 0.7em; margin-right: 0.5em; border-radius: 50%; background: currentColor; }
+.rec.on #btnLog::before { border-radius: 0.1em; }
+.rec a, .rec-saved a { color: var(--ink); text-decoration: underline; text-underline-offset: 0.2em; white-space: nowrap; }
+.rec-info { color: var(--mut); }
+.rec.on #logStatus { color: var(--ink); font-weight: 700; font-size: 1.125rem; }
+.rec-saved { grid-column: 1 / -1; }
+.rec-saved .muted { margin-top: 0.1rem; }
+.rec-saved:empty { display: none; }
+.present .rec:not(.on, :has(.rec-saved p)), .present .rec a { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  #btnLog:hover:not(:disabled) { background: #fff; }
+}
+#testlog h3 { font-size: 1.125rem; font-weight: 700; margin: 1.75rem 0 0.6rem; }
+.tlog-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0.75rem 1rem; }
+.tlog-form label { display: flex; flex-direction: column; gap: 0.25rem; color: var(--mut); font-size: 0.9375rem; }
+.tlog-form .long { grid-column: 1 / -1; }
+.tlog-form input, .tlog-form select { font: inherit; font-size: max(16px, 1rem); width: 100%; min-height: 2.75rem; padding: 0.35rem 0.6rem; border-radius: 0.5rem; border: 1px solid var(--line2); background: var(--surface); color: var(--ink); }
+#testlog summary { cursor: pointer; padding: 0.7rem 0; color: var(--mut); font-weight: 600; }
+.tlog-list { list-style: none; padding: 0; display: grid; gap: 0.75rem; }
+.tlog-list li { background: var(--surface); border: 1px solid var(--line); border-radius: 0.75rem; padding: 0.9rem 1rem 0.4rem; }
+.tlog-list .muted { margin-top: 0.15rem; }
+.tlog-list details .muted { margin-bottom: 0.75rem; }
+.tlog-list .row { margin-top: 0.6rem; }
+.tlog-list .btn { min-height: 2.75rem; }
+.tlog-name { font-weight: 700; }
+.tlog-state { color: var(--pend); font-size: 0.9375rem; }
+.tlog-state:empty { display: none; }
+@media (max-width: 899px), (max-aspect-ratio: 1/1) and (max-width: 1100px) {
+  /* 경로 카드가 첫 화면에 남도록 대기 중에는 버튼과 목록 링크 한 줄만 쓴다 */
+  .rec { display: flex; flex-wrap: wrap; padding-top: 0.6rem; }
+  .rec-btns { flex: 1 1 auto; }
+  .rec.note .rec-info, .rec-saved { flex-basis: 100%; }
+  .rec:not(.note) #logStatus { display: none; }
+  .rec-btns { gap: 0.4rem; }
+  .rec-btns .btn { flex: 1 1 auto; padding-inline: 0.5rem; }
+  #btnLog, #btnPoint, #btnPointUndo { min-height: 3.25rem; }
+  .tlog-form { grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
+}
+/* 휴대폰 가로: 버튼과 상태를 한 줄에 두고, 그 높이만큼 벨트를 줄인다 */
+@media (min-width: 560px) and (max-width: 1100px) and (max-height: 520px) and (min-aspect-ratio: 3/2) {
+  .rec { padding-top: 0.4rem; }
+  .rec-btns, .rec.note .rec-info { flex: none; }
+  #btnLog, #btnPoint, #btnPointUndo { flex: none; min-height: 2.75rem; font-size: 1rem; }
+  .belt { height: calc(100dvh - var(--top-h) - 8.65rem); min-height: 9rem; }
+  .route-view { min-height: 4rem; }
+  .facts dd.note { display: none; }
+}
