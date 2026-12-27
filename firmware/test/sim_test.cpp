@@ -532,6 +532,26 @@ static void testSelfTest() {
   CHECK(runPdrSelfTest(logFn, 0) == 0, "4개 시나리오 모두 PASS");
 }
 
+// 개선 안내: 옆으로 크게 벗어난 채 출발점 줄에 닿은 것은 도착이 아니다
+static void testAssistArrival() {
+  printf("\n[13] ASSIST 도착: 출발점까지의 실제 거리\n");
+  Controller c; c.begin(motorWrite, logFn);
+  auto go = [&](float h, int n) {  // 센서가 끊기지 않게 헤딩을 50ms마다 넣는다
+    for (int i = 0; i < n && c.phase() != Phase::ARRIVED; i++) {
+      for (int j = 0; j < 12; j++) { T += 50; c.onHeading(h, T); c.tick(T); }
+      c.onStep(h, T);
+    }
+  };
+  c.onCommand("ASSIST ON", T);
+  c.onCommand("START", T);
+  go(0, 10);
+  c.onCommand("RETURN", T);
+  go(140, 13);
+  CHECK(c.phase() == Phase::RETURNING && fabsf(c.y()) < 0.5f && dist2d(c.x(), c.y(), 0, 0) > 5, "옆으로 5 m 넘게 벗어나 출발점 줄에 닿으면 도착이 아님");
+  go(planarBearing(-c.x(), -c.y()), 12);
+  CHECK(c.phase() == Phase::ARRIVED && dist2d(c.x(), c.y(), 0, 0) <= cfg::ARRIVE_RADIUS_M, "출발점 쪽으로 걸어 1 m 안에 들어오면 도착");
+}
+
 int main(int argc, char** argv) {
   if (argc > 1 && !strcmp(argv[1], "-v")) verbose = true;
   srand(42);
@@ -547,6 +567,7 @@ int main(int argc, char** argv) {
   testGradientPattern();
   testGradientMode();
   testGradientSignals();
+  testAssistArrival();
   printf("\n==== %s (%d failures) ====\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails ? 1 : 0;
 }
