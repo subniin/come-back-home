@@ -166,12 +166,13 @@ void setupBle() {
   bleServer->getAdvertising()->start();
 }
 
-// 보정값(보폭/헤딩 오프셋) NVS 저장: STEPLEN/HEADOFF/CAL RESET 때 core가 호출
+// 보정값(보폭/헤딩 오프셋/느린 걸음 축소 정도) NVS 저장: STEPLEN/HEADOFF/SLOWSTEP/CAL RESET 때 core가 호출
 Preferences prefs;
-bool saveCal(float stepLen, float headOff) {
+bool saveCal(float stepLen, float headOff, float slowGain) {
   if (!prefs.begin("cbh", false)) return false;
   bool ok = prefs.putFloat("steplen", stepLen) == sizeof(float);
   ok = prefs.putFloat("headoff", headOff) == sizeof(float) && ok;
+  ok = prefs.putFloat("slow", slowGain) == sizeof(float) && ok;
   prefs.end();
   return ok;  // 실패하면 core가 ERR,CAL save failed를 낸다
 }
@@ -198,7 +199,7 @@ void setup() {
   cmdQueue = xQueueCreate(8, sizeof(CmdMsg));
   ctrl.begin(motorWrite, logLine, motorDuty);
   prefs.begin("cbh", true);  // 저장된 보정값 불러오기 (없으면 config.h 기본값)
-  bool calOk = ctrl.setCal(prefs.getFloat("steplen", cfg::STEP_LENGTH_M), prefs.getFloat("headoff", 0));
+  bool calOk = ctrl.setCal(prefs.getFloat("steplen", cfg::STEP_LENGTH_M), prefs.getFloat("headoff", 0), prefs.getFloat("slow", cfg::STEP_SLOW_GAIN));
   prefs.end();
   if (!calOk) logLine("WARN,CAL NVS 값이 범위 밖이라 기본값 사용");
   ctrl.setCalSaver(saveCal);

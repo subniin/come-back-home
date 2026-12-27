@@ -52,4 +52,5 @@ s5_observer_s     | 5     | s      | 임시 | 장면 5: 막혀 멈춘 지 이 �
 
 # --- 보정 시험(직선 걷기) 흉내 ---
 cal_walks         | 3     | 회     | 임시 | 직선 시험 횟수
+cal_slow_walks    | 3     | 회     | 임시 | 복귀 때처럼 느리게 걷는 직선 시험 횟수. SLOWSTEP을 정한다
 cal_distance_m    | 10    | m      | 임시 | 직선 시험 한 번의 거리

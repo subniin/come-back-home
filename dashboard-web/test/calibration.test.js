@@ -314,3 +314,16 @@ test('느린 걸음을 줄여 센 시험도 원래 보폭을 권한다 (TESTSUM�
     assert.ok(Math.abs(log.result.measuredDist - dist) < 0.05);
   }
 });
+
+test('느린 걸음 시험은 보폭에 섞지 않고 SLOWSTEP을 정한다', () => {
+  const sum = (id, dist, extra) => analyzeTest({ lines: [`TESTSUM,${id},steps=20,x=0.00,y=${dist},head=0.0,dist=${dist},steplen=0.700,headoff=0.0,snap=0,${extra}`], trueDistanceM: id === 'n' ? 12 : 11 });
+  const n = sum('n', 14, 'slow=1.00,cut=0.00');      // 보통 걸음: 실제 0.60 m
+  const s = sum('s', 11.2, 'slow=1.00,cut=4.00');    // 1초 걸음: 벨트는 4걸음 몫을 줄였지만 실제로는 0.55 m씩 걸었다
+  const c = combineTests([n, s]);
+  assert.ok(Math.abs(c.steplen - 0.6) < 1e-9 && c.steplenN === 1 && c.slowN === 1);
+  assert.ok(Math.abs(0.6 * (20 - c.slow * 4) - 11) < 1e-9); // 새 값으로 다시 세면 줄자 거리와 같다
+  assert.deepEqual(recommendCommands(c), ['STEPLEN 0.600', `SLOWSTEP ${c.slow.toFixed(2)}`]);
+  assert.equal(combineTests([s]).slow, null);        // 보통 걸음 시험이 없으면 정하지 않는다
+  assert.equal(combineTests([n]).slow, null);
+  assert.deepEqual(parseCal('CAL,slow=0.42'), { slow: 0.42 });
+});

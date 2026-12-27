@@ -1,4 +1,5 @@
-/** 복귀 시뮬레이터 화면. sim/ 폴더의 결과 파일을 재생만 한다. 벨트 줄은 실시간 화면과 같은 store를 거쳐 3D 벨트에 입힌다. */
+/** 복귀 시뮬레이터 화면. sim/ 폴더의 결과 파일을 재생만 한다. 벨트 줄은 실시간 화면과 같은 store를 거쳐 3D 벨트에 입힌다.
+ *  simulator.html과 단독 사이트(simulator-standalone/index.html)가 함께 쓴다. 단독 화면에 없는 설명과 표는 건너뛴다. */
 import { createBelt3d } from './belt3d.js';
 import { createBuilding3d } from './building3d.js';
 import { createStore } from './store.js';
@@ -7,6 +8,7 @@ import { caption, clock, COMPARE, cutAt, endTime, eventTime, failRate, firstVari
 const $ = (id) => document.getElementById(id);
 const FONT = getComputedStyle(document.body).fontFamily;
 
+const showEnds = $('showEnds') || { get checked() { return false; }, set checked(v) {} }; // 단독 화면에는 끝난 자리 표시가 없다
 const store = createStore();
 let results, run, variant, t = 0, fed = 0, playing = false, speed = 2, view = 'all', pick = 'median', guide = 'new', limit = 'success', token = 0;
 
@@ -19,7 +21,7 @@ async function json(name) {
   if (!r.ok) throw new Error(`${name} ${r.status}`);
   return r.json();
 }
-function text(id, s) { const e = $(id); if (e.textContent !== s) e.textContent = s; }
+function text(id, s) { const e = $(id); if (e && e.textContent !== s) e.textContent = s; }
 function el(tag, s, cls) { const e = document.createElement(tag); if (s != null) e.textContent = s; if (cls) e.className = cls; return e; }
 function press(group, value) { for (const b of group.children) b.setAttribute('aria-pressed', String(b.dataset.v === String(value))); }
 function segment(id, items, on) {
@@ -50,7 +52,7 @@ async function load(id) {
   building?.setRun(run, frameIndex(run.frames, eventTime(run, '복귀 시작')));
   building?.setEnds((guide === 'old' ? variant.oldAfter : variant.after).points);
   $('seek').max = endOf();
-  $('showEnds').checked = false;
+  showEnds.checked = false;
   history.replaceState(null, '', `#${id}`);
 
   press($('scenes'), variant.scene);
@@ -60,6 +62,7 @@ async function load(id) {
   $('variants').hidden = many.length < 2;
   segment('variants', many.map((v) => [v.id, v.label]), open);
   press($('variants'), id);
+  building?.resize(); // 단독 화면은 조건 단추가 지도 위에 있어 여백이 달라진다
   $('marks').replaceChildren(...run.events.map(([at]) => { const i = el('i'); i.style.left = `${(at / endOf()) * 100}%`; return i; }));
 
   text('scoreN', String(variant.after.n));
@@ -93,7 +96,7 @@ function frame(now) {
   if (playing) {
     const before = t;
     seek(t + dt * speed);
-    if (before < endTime(run) && t >= endTime(run)) $('showEnds').checked = true; // 끝나면 500회와 견준다
+    if (before < endTime(run) && t >= endTime(run)) showEnds.checked = true; // 끝나면 500회와 견준다
     if (t >= endOf()) setPlaying(false);
     $('seek').value = t;
   }
@@ -110,7 +113,7 @@ function frame(now) {
   belt.applySnapshot(snap, t, going ? snap.guide.dir : null);
   belt.render(now);
   $('map').parentElement.classList.toggle('smoky', hide);
-  building?.render({ pose, snap, dir: going ? snap.guide.dir : null, dark: t >= eventTime(run, '복귀 시작') && t < endTime(run), person: hide, cut: cutAt(run, t), blocked: t >= eventTime(run, '복도 2가 막힘'), ends: $('showEnds').checked }, now);
+  building?.render({ pose, snap, dir: going ? snap.guide.dir : null, dark: t >= eventTime(run, '복귀 시작') && t < endTime(run), person: hide, cut: cutAt(run, t), blocked: t >= eventTime(run, '복도 2가 막힘'), ends: showEnds.checked }, now);
 }
 
 function personView() { return view === 'person' && t >= eventTime(run, '복귀 시작') && t < endTime(run); }
@@ -167,13 +170,13 @@ function tables() {
   $('inputs').replaceChildren(...results.inputs.map((i) => { const tr = el('tr'); tr.append(el('td', `${i.value} ${i.unit === '-' ? '' : i.unit}`), el('td', i.source), el('td', i.note)); return tr; }));
 }
 
-$('play').onclick = () => { if (!run) return; if (!playing && t >= endOf()) { seek(0); $('showEnds').checked = false; } setPlaying(!playing); };
+$('play').onclick = () => { if (!run) return; if (!playing && t >= endOf()) { seek(0); showEnds.checked = false; } setPlaying(!playing); };
 $('seek').oninput = (e) => { if (run) { seek(Number(e.target.value)); if (!playing) setPlaying(false); } };
 segment('speeds', [[1, '×1'], [2, '×2'], [4, '×4']], (v) => { speed = Number(v); press($('speeds'), v); });
 press($('speeds'), speed);
 $('views').onclick = (e) => { const b = e.target.closest('button'); if (b) { view = b.dataset.v; press($('views'), view); building?.setMode(view); } };
 $('guides').onclick = (e) => { const b = e.target.closest('button'); if (b && variant) { guide = b.dataset.v; open(variant.id); } };
-$('limits').onclick = (e) => { const b = e.target.closest('button'); if (b && results) { limit = b.dataset.v; drawDumb(); } };
+if ($('limits')) $('limits').onclick = (e) => { const b = e.target.closest('button'); if (b && results) { limit = b.dataset.v; drawDumb(); } };
 $('picks').onclick = (e) => { const b = e.target.closest('button'); if (b && variant) { pick = b.dataset.v; open(variant.id); } };
 new ResizeObserver(() => belt.resize()).observe($('beltCanvas').parentElement);
 new ResizeObserver(() => building?.resize()).observe($('map').parentElement);
@@ -182,8 +185,7 @@ json('results.json').then((r) => {
   results = r;
   segment('scenes', SCENES.map((s) => [s.n, s.name]), (n) => open(firstVariant(results.variants, Number(n)).id));
   try { building = createBuilding3d($('map'), $('mapLabels'), r.building, FONT, () => { const v = $('views'); return [$('title').parentElement.offsetHeight + 4, v.offsetTop > 100 ? v.offsetHeight + 12 : 0]; }); } catch (e) { $('mapError').textContent = `3D 건물을 그리지 못했어요. 결과 숫자는 그대로 볼 수 있어요. (${e.message || e})`; $('mapError').classList.remove('hidden'); }
-  drawDumb();
-  tables();
+  if ($('dumb')) { drawDumb(); tables(); }
   const wanted = location.hash.slice(1);
   return load(results.variants.some((v) => v.id === wanted) ? wanted : 's1');
 }).catch(fail);

@@ -23,9 +23,9 @@ static std::string last(const char* prefix) {
   for (int i = (int)out.size() - 1; i >= 0; i--) if (out[i].rfind(prefix, 0) == 0) return out[i];
   return "";
 }
-static float savedLen = -1, savedOff = -1;
+static float savedLen = -1, savedOff = -1, savedSlow = -1;
 static bool saveOk = true;
-static bool saver(float l, float o) { savedLen = l; savedOff = o; return saveOk; }
+static bool saver(float l, float o, float s) { savedLen = l; savedOff = o; savedSlow = s; return saveOk; }
 
 int main() {
   Controller c;
@@ -80,12 +80,27 @@ int main() {
   c.onHeading(10, t);
   CHECK(fabsf(c.heading() - 280) < 1e-3f, "음수 오프셋 정규화");
 
+  printf("[SLOWSTEP]\n");
+  c.onCommand("SLOWSTEP 0.4", t);
+  CHECK(c.slowGain() == 0.4f && savedSlow == 0.4f && has("CAL,slow=0.40"), "설정 + 저장 + 응답");
+  c.onCommand("SLOWSTEP 1.6", t);
+  c.onCommand("SLOWSTEP -1", t);
+  c.onCommand("SLOWSTEP x", t);
+  CHECK(c.slowGain() == 0.4f && has("ERR,SLOWSTEP 0~1.5"), "범위 밖, 숫자 아님 거부");
+  c.onCommand("TEST BEGIN slow", t);
+  c.onStep(0, t += 1000);
+  for (int i = 0; i < 10; i++) c.onStep(0, t += 1000);  // 축소 0.3의 0.4배만: 걸음마다 0.88배
+  c.onCommand("SLOWSTEP 1", t);
+  CHECK(has("ERR,BUSY,SLOWSTEP,TEST"), "테스트 중 거절");
+  c.onCommand("TEST END", t);
+  CHECK(fabsf(hypotf(c.x(), c.y()) - 0.5f * 9.8f) < 1e-3f && last("TESTSUM,slow,steps=11").find(",slow=0.40,cut=3.00") != std::string::npos, "줄이는 정도만큼만 줄이고, cut은 줄이기 전 합");
+
   printf("[CAL]\n");
   c.onCommand("CAL", t);
-  CHECK(last("CAL,steplen=0.500,headoff=-90.0") != "", "CAL 출력");
+  CHECK(last("CAL,steplen=0.500,headoff=-90.0,slow=0.40") != "", "CAL 출력");
   c.onCommand("CAL RESET", t);
   CHECK(c.stepLen() == cfg::STEP_LENGTH_M && c.headOff() == 0 && savedLen == cfg::STEP_LENGTH_M && savedOff == 0, "RESET → 기본값 + 저장");
-  CHECK(last("CAL,steplen=0.700,headoff=0.0") != "", "RESET 응답");
+  CHECK(last("CAL,steplen=0.700,headoff=0.0,slow=1.00") != "", "RESET 응답");
 
   printf("[단계별 보정 잠금: 보정값은 IDLE에서만, TEST BEGIN은 IDLE/ARRIVED/NO_ROUTE/테스트 중]\n");
   c.onCommand("TEST BEGIN t05", t);

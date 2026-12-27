@@ -1,0 +1,85 @@
+---
+permalink: /sim/
+---
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#121417">
+  <title>Come Back Home 복귀 시뮬레이터 [가정 포함]</title>
+  <link rel="icon" href="data:,">
+  <link rel="preload" href="../dashboard-web/fonts/Pretendard.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../dashboard-web/styles.css">
+  <link rel="stylesheet" href="../dashboard-web/simulator.css">
+  <link rel="stylesheet" href="../simulator-standalone/standalone.css">
+</head>
+<body class="sim-page solo">
+  <header class="solo-top">
+    <p class="brand">Come Back Home</p>
+    <div class="tabs" role="group" aria-label="장면" id="scenes"></div>
+    <p class="assume-tag" title="걸음과 진동 인지 같은 값은 아직 재지 않은 가정입니다">[가정 포함]</p>
+  </header>
+
+  <main class="sim-stage">
+    <div class="map">
+      <div class="view3d">
+        <canvas id="map" aria-label="가상 건물의 3D 모형. 진짜 경로는 실선, 벨트가 생각하는 경로는 점선, 벨트가 되짚으려는 길은 파란 띠. 끌거나 화살표 키로 돌려 볼 수 있습니다"></canvas>
+        <div id="mapLabels" aria-hidden="true"></div>
+        <div class="sim-say">
+          <h1 id="title">불러오는 중</h1>
+          <div class="seg variants" role="group" aria-label="통신이 끊긴 조건" id="variants" hidden></div>
+        </div>
+        <div class="seg views" role="group" aria-label="시점" id="views">
+          <button type="button" data-v="all" aria-pressed="true">건물 전체</button><button type="button" data-v="follow" aria-pressed="false">따라가기</button><button type="button" data-v="person" aria-pressed="false">소방관 시야</button>
+        </div>
+        <p id="mapError" class="model-error hidden" role="alert"></p>
+      </div>
+      <div class="play">
+        <button type="button" class="btn primary" id="play">재생</button>
+        <div class="track">
+          <input type="range" id="seek" min="0" max="100" value="0" step="20" aria-label="재생 위치">
+          <div class="marks" id="marks" aria-hidden="true"></div>
+        </div>
+        <span class="clock" id="clock">0:00</span>
+        <div class="seg" role="group" aria-label="재생 속도" id="speeds"></div>
+      </div>
+    </div>
+
+    <div class="side">
+      <div class="control">
+        <div class="field"><span id="guideLabel">안내 방식</span>
+          <div class="seg" role="group" aria-labelledby="guideLabel" id="guides">
+            <button type="button" data-v="old" aria-pressed="false">기존 안내</button><button type="button" data-v="new" aria-pressed="true">개선 안내</button>
+          </div>
+        </div>
+        <div class="field"><span id="pickLabel">보여 줄 시험</span>
+          <div class="seg" role="group" aria-labelledby="pickLabel" id="picks">
+            <button type="button" data-v="median" aria-pressed="true">가운데</button><button type="button" data-v="p90" aria-pressed="false">나쁜 쪽 10%</button>
+          </div>
+        </div>
+      </div>
+      <div class="belt">
+        <canvas id="beltCanvas" aria-label="벨트를 몸 뒤쪽 위에서 본 3D 모습. 벨트 코드가 울리라고 한 모터는 빨갛게 표시됩니다"></canvas>
+        <div id="labelLayer" class="labels" aria-hidden="true"></div>
+        <p id="modelError" class="model-error hidden" role="alert"></p>
+      </div>
+      <dl class="now">
+        <div><dt>남은 거리 <small>벨트 계산</small></dt><dd id="remain">-</dd></div>
+        <div><dt>출발점까지 <small>진짜 거리</small></dt><dd id="trueDist">-</dd></div>
+        <div><dt>위치 어긋남 <small>계산과 진짜</small></dt><dd id="estErr">-</dd></div>
+      </dl>
+      <section class="score" aria-labelledby="scoreTitle">
+        <h2 id="scoreTitle"><span id="scoreN">500</span>회 결과 <small>보정 후</small></h2>
+        <div class="rates" id="rates"></div>
+        <table>
+          <thead><tr><th scope="col"></th><th scope="col">성공</th><th scope="col">잘못된 도착</th><th scope="col">미도착</th></tr></thead>
+          <tbody id="score"></tbody>
+        </table>
+      </section>
+    </div>
+  </main>
+  <script type="module" src="../dashboard-web/src/simulator.js"></script>
+</body>
+</html>
