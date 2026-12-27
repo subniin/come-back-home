@@ -653,6 +653,17 @@ static void testAssistShortArrival() {
   { Walk w(true);
     w.go(0, 20); w.c.onCommand("RETURN", T); w.go(180, 20); w.go(120, 1); w.go(180, 1);  // 옆으로 0.6 m, 앞으로 1 m 지나침
     CHECK(w.c.phase() == Phase::ARRIVED, "지나친 거리를 옆으로 벗어난 것으로 보고 되돌려 보내지 않음"); }
+  for (float face : {180.0f, 90.0f, 0.0f, 270.0f}) {
+    Walk w(true);
+    w.go(0, 20); w.c.onCommand("RETURN", T); w.go(180, 20);  // 계산한 출발점에 딱 섰다
+    w.idle(face, 3000);
+    CHECK(w.c.phase() == Phase::RETURNING, "잠깐(3초) 선 것으로는 도착이라고 하지 않음");
+    w.idle(face, 3000);
+    CHECK(w.c.phase() == Phase::ARRIVED, "출발점에 와서 멈추면 어느 쪽을 보고 있어도 도착을 알림"); }
+  { Walk w(true);
+    w.go(0, 20); w.c.onCommand("RETURN", T); w.go(180, 17);  // 2.1 m 앞
+    w.idle(0, 60000);
+    CHECK(w.c.phase() == Phase::RETURNING, "출발점에 못 미친 채 다른 쪽을 보고 서 있으면 도착이 아님"); }
 }
 
 int main(int argc, char** argv) {

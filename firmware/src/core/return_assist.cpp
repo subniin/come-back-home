@@ -27,6 +27,7 @@ void ReturnAssist::begin(const PathGraph& g, const uint8_t* route, int len, uint
   }
   k_ = 1;
   sector_ = 255;
+  stillMs_ = 0;
   lastMs_ = now;
   startLeg();
 }
@@ -74,7 +75,7 @@ bool ReturnAssist::pass(float x, float y) {
 }
 
 ReturnAssist::Event ReturnAssist::onStep(float m, float heading, float& x, float& y) {
-  quietMs_ = 0;
+  quietMs_ = stillMs_ = 0;
   if (k_ >= n_) return Event::ARRIVED;
   Event e = Event::NONE;
   float r = legDir_ * DEG2RAD;
@@ -152,6 +153,12 @@ ReturnAssist::Event ReturnAssist::stalled(float& x, float& y) {
 ReturnAssist::Event ReturnAssist::update(float heading, float& x, float& y, uint32_t now, bool coasting) {
   if (k_ >= n_ || pass(x, y)) return Event::ARRIVED;
   Event e = Event::NONE;
+  stillMs_ = coasting ? 0 : stillMs_ + (now - lastMs_);
+  // 계산한 출발점에 와서 멈췄다: 어느 쪽을 보고 있어도 도착이다. 안내 방향을 볼 때까지 기다리면 영영 알리지 못할 수 있다
+  if (stillMs_ >= cfg::ASSIST_STALL_MS && k_ == n_ - 1 && dist2d(x, y, key_[k_].x, key_[k_].y) <= cfg::ARRIVE_RADIUS_M) {
+    k_ = n_;
+    return Event::ARRIVED;
+  }
   if (coasting) quietMs_ = 0;
   else if (facing_) quietMs_ += now - lastMs_;  // 가리킨 쪽을 대체로 보고 있을 때만 센다. 벽 앞에서 방향이 흔들려도 0으로 돌리지 않는다
   lastMs_ = now;

@@ -55,6 +55,7 @@ class ReturnAssist {
   uint8_t  sector_ = 255;
   bool     facing_ = false;       // 가리킨 쪽을 대체로 보고 있음
   uint32_t quietMs_ = 0, lastMs_ = 0;  // 가리킨 쪽을 보면서 걸음이 없던 시간의 합
+  uint32_t stillMs_ = 0;               // 어느 쪽을 보든 마지막 걸음 뒤로 멈춰 있던 시간
 };
 
 }  // namespace chh
