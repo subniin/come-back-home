@@ -59,7 +59,7 @@ bool ReturnAssist::pass(float x, float y) {
   while (k_ < n_ && !probing_ && !searching_) {
     const bool last = k_ == n_ - 1;
     if (legLen() - along(x, y) > (last ? cfg::ASSIST_FINISH_M : 0.0f)) return false;
-    if (last && dist2d(x, y, key_[k_].x, key_[k_].y) > cfg::ARRIVE_RADIUS_M) {
+    if (last && fabsf(across(x, y)) > cfg::ARRIVE_RADIUS_M) {
       // 출발점 옆으로 벗어난 채 지나쳤다: 도착이 아니다. 지금 자리에서 출발점까지를 새 마지막 구간으로 삼는다
       key_[0] = {x, y, key_[k_ - 1].route};
       key_[1] = key_[k_];

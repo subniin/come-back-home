@@ -79,6 +79,7 @@ class Controller {
   bool calBusy(const char* cmd, bool testBegin);
   void assistEvent(ReturnAssist::Event e, uint32_t now);
   bool silent(uint32_t now) const { return now - lastImuMs_ >= cfg::COAST_AFTER_MS; }  // 센서가 끊김. 이어 세는 중인지와 무관하다
+  int  cadence(float headingDeg, uint32_t now);  // 이 걸음을 몇 걸음으로 셀지: 0(두 번 셈), 1, 2(하나 놓침)
   void coast(uint32_t now);
   float remainingM() const { return assistOn_ ? assist_.remainingM(x_, y_) : guide_.remainingM(x_, y_); }
 
@@ -105,6 +106,8 @@ class Controller {
   bool assistOn_ = cfg::ASSIST_DEFAULT_ON;  // 개선 복귀 안내 — ASSIST ON/OFF (복귀 중에는 바꿀 수 없음)
   uint32_t lastImuMs_ = 0, stepGapMs_ = 0, coastMs_ = 0;  // 추측 항법
   bool coasting_ = false;
+  uint8_t steady_ = 0;                    // 걸음을 버린 뒤 이어서 센 걸음 수. 적으면 다시 버리지 않는다
+  float lastStepHead_ = 0;
   float stepLen_ = cfg::STEP_LENGTH_M;  // 런타임 보폭 (STEPLEN)
   float headOff_ = 0;                   // 헤딩 오프셋(도) (HEADOFF) - 센서 입력 지점에서 한 번만 더함
   float slowGain_ = cfg::STEP_SLOW_GAIN;  // 느린 걸음 보폭 축소를 적용하는 정도 (SLOWSTEP)

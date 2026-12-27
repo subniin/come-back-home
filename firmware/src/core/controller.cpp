@@ -99,9 +99,11 @@ void Controller::reportHeading(uint32_t now) {
 void Controller::onStep(float h, uint32_t now) {
   if (phase_ == Phase::IDLE) return;
   float sh = wrap360(h + headOff_);
+  const int count = cadence(sh, now);
+  if (!count) return;
   float scale = 1.0f;
   if (lastStepMs_ > 0 && now > lastStepMs_) {
-    uint32_t dt = now - lastStepMs_;
+    uint32_t dt = (now - lastStepMs_) / count;
     if (dt > cfg::STEP_REF_DT_MS && dt <= cfg::STEP_HEADING_GAP_MS) {
       float s = (float)cfg::STEP_REF_DT_MS / (float)dt;
       scale = s < cfg::STEP_SLOW_MIN_SCALE ? cfg::STEP_SLOW_MIN_SCALE : s;
@@ -109,12 +111,14 @@ void Controller::onStep(float h, uint32_t now) {
       scale = lastStepScale_;  // 느린 걸음 1회 누락 시 최대 보폭(1.0)으로 튀지 않게 직전 비율 유지
     }
   }
-  if (now - lastStepMs_ <= cfg::STEP_HEADING_GAP_MS) stepGapMs_ = stepGapMs_ ? (stepGapMs_ * 3 + (now - lastStepMs_)) / 4 : now - lastStepMs_;
+  const uint32_t gap = (now - lastStepMs_) / count;
+  if (lastStepMs_ && gap <= cfg::STEP_HEADING_GAP_MS) stepGapMs_ = stepGapMs_ ? (stepGapMs_ * 3 + gap) / 4 : gap;
+  lastStepHead_ = sh;
   lastStepMs_ = now;
   lastStepScale_ = scale;
   slowCut_ += 1 - scale;
   const bool assist = assistOn_ && phase_ == Phase::RETURNING;
-  float stepM = stepLen_ * (1 - slowGain_ * (1 - scale));
+  float stepM = count * stepLen_ * (1 - slowGain_ * (1 - scale));
   float px = x_, py = y_;
   x_ += stepM * sinf(sh * DEG2RAD);
   y_ += stepM * cosf(sh * DEG2RAD);
@@ -141,6 +145,18 @@ void Controller::onStep(float h, uint32_t now) {
   }
 }
 
+// 걸음 박자로 센서의 걸음 실수를 고른다(개선 안내를 켰을 때만. 보정 시험은 센 그대로 둔다).
+// 한 번 버리면 CADENCE_STEADY걸음 동안은 버리지 않는다. 박자가 정말 빨라진 것이면 그동안 새 박자를 따라간다
+int Controller::cadence(float h, uint32_t now) {
+  if (!assistOn_ || testOn_ || !stepGapMs_ || !lastStepMs_) return 1;
+  if (coastMs_ > lastStepMs_ + stepGapMs_) return 1;  // 끊긴 동안 이미 이어 셌다
+  const float beats = (float)(now - lastStepMs_) / stepGapMs_;
+  if (beats < cfg::CADENCE_DOUBLE && steady_ >= cfg::CADENCE_STEADY) { steady_ = 0; return 0; }
+  if (steady_ < 255) steady_++;
+  if (beats >= cfg::CADENCE_MISS_MIN && beats <= cfg::CADENCE_MISS_MAX && fabsf(wrap180(h - lastStepHead_)) <= cfg::CADENCE_TURN_DEG) return 2;
+  return 1;
+}
+
 // =============================== 미션 ===============================
 void Controller::startMission(uint32_t now) {
   // 테스트 중 START(스위치·버튼 포함): 대시보드 수집기가 BEGIN 상태로 남지 않게 중단 표시를 붙여 끝낸다
@@ -150,7 +166,7 @@ void Controller::startMission(uint32_t now) {
   belt_.allOff();
   guideDir_ = 255;
   x_ = 0; y_ = 0;
-  steps_ = 0; distM_ = 0; lastStepMs_ = 0; lastStepScale_ = 1.0f; slowCut_ = 0; testOn_ = false;
+  steps_ = 0; distM_ = 0; lastStepMs_ = 0; steady_ = 0; stepGapMs_ = 0; coastMs_ = 0; lastStepScale_ = 1.0f; slowCut_ = 0; testOn_ = false;
   rec_.begin(&graph_, x_, y_, heading_);  // 0번 노드 = 출발점(탈출구)
   phase_ = Phase::RECORDING;
   belt_.playOnce(Signal::CONFIRM);
@@ -235,7 +251,7 @@ void Controller::coast(uint32_t now) {
     logf("COAST,BEGIN,%.2f,%.2f", x_, y_);
   }
   // 출발점 바로 앞에서 멈춘다: 도착은 센서가 돌아온 뒤 실제 걸음이나 멈춤으로만 정한다
-  while (now >= coastMs_ && remainingM() > cfg::ASSIST_FINISH_M + 2 * stepLen_ && now - lastImuMs_ <= cfg::COAST_MAX_MS && phase_ == Phase::RETURNING) {
+  while (now >= coastMs_ && remainingM() > 2 * stepLen_ && now - lastImuMs_ <= cfg::COAST_MAX_MS && phase_ == Phase::RETURNING) {
     if (guideDir_ != 0) return;  // 꺾을 자리: 제대로 돌았는지 알 수 없으므로 위치를 더 옮기지 않고 센서를 기다린다
     coastMs_ += stepGapMs_;
     const float m = stepLen_ * (1 - slowGain_ * (1 - lastStepScale_));  // 끊기기 직전 걸음과 같은 보폭

@@ -66,8 +66,13 @@ constexpr float    ASSIST_EARLY_M     = 2.0f;  // 꺾은 뒤 이만큼 걷기 �
 constexpr float    ASSIST_PROBE_M     = 1.2f;  // 옆으로 한 번 옮기는 거리
 constexpr float    ASSIST_SEARCH_M    = 5.0f;  // 한쪽으로 이만큼 찾아도 없으면 반대쪽
 constexpr int      ASSIST_MAX_FLIPS   = 4;     // 방향을 이만큼 바꿔도 못 찾으면 경로 없음
-constexpr float    ASSIST_FINISH_M    = 0.0f;  // 마지막 구간이 이만큼 남고 출발점까지 직선 거리도 ARRIVE_RADIUS_M 안이면 도착. 0보다 크면 그만큼 일찍 도착이라고 한다
+constexpr float    ASSIST_FINISH_M    = -0.4f; // 마지막 구간이 이만큼 남으면 도착. 음수면 계산한 출발점을 그만큼 지나서야 알린다: 못 미친 채 도착이라고 하는 것을 줄인다
 constexpr float    ASSIST_END_STOP_M  = 2.0f;  // 마지막 구간에서 막혀 멈췄고 출발점까지 직선 거리가 이만큼 안이면 도착
+constexpr float    CADENCE_DOUBLE     = 0.6f;  // 걸음 박자의 이 배보다 빨리 온 걸음은 한 걸음을 두 번 센 것으로 봄
+constexpr uint8_t  CADENCE_STEADY     = 4;     // 두 번 센 걸음을 버린 뒤 이만큼은 다시 버리지 않음
+constexpr float    CADENCE_MISS_MIN   = 1.7f;  // 같은 방향으로 걷는데 박자의 MIN~MAX배가 비면 사이에 한 걸음을 놓친 것으로 봄
+constexpr float    CADENCE_MISS_MAX   = 2.3f;
+constexpr float    CADENCE_TURN_DEG   = 20.0f; // 그 사이 이보다 많이 돌았으면 놓친 것이 아니라 도느라 멈춘 것으로 봄
 constexpr uint32_t COAST_AFTER_MS     = 400;   // 복귀 중 센서가 이만큼 끊기면 직전 걸음 속도로 위치를 이어 셈(추측 항법)
 constexpr uint32_t COAST_MAX_MS       = 20000; // 이어 세는 최대 시간
 
