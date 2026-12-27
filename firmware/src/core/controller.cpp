@@ -96,11 +96,24 @@ void Controller::reportHeading(uint32_t now) {
 void Controller::onStep(float h, uint32_t now) {
   if (phase_ == Phase::IDLE) return;
   float sh = wrap360(h + headOff_);
+  float scale = 1.0f;
+  if (lastStepMs_ > 0 && now > lastStepMs_) {
+    uint32_t dt = now - lastStepMs_;
+    if (dt > cfg::STEP_REF_DT_MS && dt <= cfg::STEP_HEADING_GAP_MS) {
+      float s = (float)cfg::STEP_REF_DT_MS / (float)dt;
+      scale = s < cfg::STEP_SLOW_MIN_SCALE ? cfg::STEP_SLOW_MIN_SCALE : s;
+    } else if (dt > cfg::STEP_HEADING_GAP_MS && dt <= cfg::STEP_HOLD_SCALE_MS) {
+      scale = lastStepScale_;  // 느린 걸음 1회 누락 시 최대 보폭(1.0)으로 튀지 않게 직전 비율 유지
+    }
+  }
+  lastStepMs_ = now;
+  lastStepScale_ = scale;
+  float stepM = stepLen_ * scale;
   float px = x_, py = y_;
-  x_ += stepLen_ * sinf(sh * DEG2RAD);
-  y_ += stepLen_ * cosf(sh * DEG2RAD);
+  x_ += stepM * sinf(sh * DEG2RAD);
+  y_ += stepM * cosf(sh * DEG2RAD);
   steps_++;
-  distM_ += stepLen_;
+  distM_ += stepM;
   // 복귀 중에도 기록 유지: 실제로 걸은 길이므로 그래프에 추가해도 안전 (취소 후 재진입 대비)
   if (phase_ == Phase::RECORDING || phase_ == Phase::RETURNING) {
     rec_.onStep(px, py, x_, y_, sh);
@@ -130,7 +143,7 @@ void Controller::startMission(uint32_t now) {
   belt_.allOff();
   guideDir_ = 255;
   x_ = 0; y_ = 0;
-  steps_ = 0; distM_ = 0; testOn_ = false;
+  steps_ = 0; distM_ = 0; lastStepMs_ = 0; lastStepScale_ = 1.0f; testOn_ = false;
   rec_.begin(&graph_, x_, y_, heading_);  // 0번 노드 = 출발점(탈출구)
   phase_ = Phase::RECORDING;
   belt_.playOnce(Signal::CONFIRM);
