@@ -375,6 +375,43 @@ int main(int argc, char** argv) {
     CHECK(!has(stood, "ARRIVED") && !has(stood, "ASSIST,"), "출발점 근처에 서 있다가 끊기면 도착도 막힘도 짐작하지 않음");
     CHECK(has(passed, "COAST,BEGIN") && has(passed, "COAST,END") && !has(passed, "ARRIVED"), "이어 센 위치만으로는 다시 연결된 순간에도 도착이라 하지 않음");
     CHECK(has(cutOff(5, 0, 10000, 5000), "ARRIVED"), "다시 연결된 뒤 출발점 근처에서 실제로 멈춰 있으면 도착을 알림");
+    // 북쪽 10걸음을 기록하고, 돌아올 때 140도로 비스듬히 걸어 옆으로 크게 벗어난다. 그 뒤 then(벨트, 방향으로 걷기, 서 있기)
+    auto drift = [](int steps, auto then) {
+      Trace out;
+      traceNow() = &out;
+      Controller k;
+      uint32_t t = 0;
+      auto idle = [&](float h, uint32_t d) { for (uint32_t e = t + d; t < e;) { t += DT; clockNow() = t; k.onHeading(h, t); k.tick(t); } };
+      auto walk = [&](float h, int n) { for (int i = 0; i < n && k.phase() == Phase::RETURNING; i++) { idle(h, 600); k.onStep(h, t); } };
+      k.begin(onMotor, onLog);
+      k.onCommand("ASSIST ON", 0);
+      k.onCommand("START", 0);
+      for (int i = 0; i < 10; i++) { idle(0, 600); k.onStep(0, t); }
+      k.onCommand("RETURN", t);
+      walk(140, steps);
+      const bool ok = then(k, walk, idle);
+      traceNow() = nullptr;
+      return ok;
+    };
+    auto off = [](const Controller& k) { return hypot(k.x(), k.y()); };
+    auto home = [](const Controller& k) { return norm360(atan2(-k.x(), -k.y()) * 180 / kPi); };
+    CHECK(drift(13, [&](Controller& k, auto&, auto&) { return off(k) > 5 && fabs(k.y()) < .5 && k.phase() == Phase::RETURNING; }), "출발점 줄에 닿아도 옆으로 5 m 넘게 벗어나 있으면 도착이 아님");
+    CHECK(drift(13, [&](Controller& k, auto&, auto& idle) { idle((float)home(k), 5000); return k.phase() != Phase::ARRIVED; }), "그 자리에서 출발점 쪽을 보고 멈춰도 도착이 아님");
+    CHECK(drift(11, [&](Controller& k, auto&, auto& idle) { idle(200, 5000); return k.guideDir() != 255 && fabs(k.y()) < 2 && off(k) > 4 && k.phase() != Phase::ARRIVED; }), "출발점 줄 2 m 안에서 멈춰도 옆으로 벗어나 있으면 도착이 아님");
+    CHECK(drift(13, [&](Controller& k, auto& walk, auto& idle) {
+      idle((float)home(k), 200);
+      const bool front = k.guideDir() == 0;
+      walk((float)home(k), 12);
+      return front && k.phase() == Phase::ARRIVED && off(k) <= cfg::ARRIVE_RADIUS_M;
+    }), "벗어난 뒤에는 출발점 쪽을 가리키고, 실제로 가까워져야 도착");
+    int told = 0, far = 0;
+    for (int n = 1; n <= 4; n++) for (int r = 0; r < 150; r++) {
+      Trace t;
+      if (strcmp(simulate(scene(n, true), in, r, &t).reason, "arrived")) continue;
+      told++;
+      far += hypot(t.frames.back().ex, t.frames.back().ey) > cfg::ASSIST_END_STOP_M + .01;
+    }
+    CHECK(told > 200 && !far, "도착을 알린 %d회 모두 벨트가 계산한 위치가 출발점 %.0f m 안", told, cfg::ASSIST_END_STOP_M);
     int early = 0, coasted = 0;
     for (int r = 0; r < 60; r++) {
       Cond c = scene(4, true);

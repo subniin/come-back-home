@@ -59,8 +59,8 @@ constexpr float    ASSIST_EARLY_M     = 2.0f;  // 꺾은 뒤 이만큼 걷기 �
 constexpr float    ASSIST_PROBE_M     = 1.2f;  // 옆으로 한 번 옮기는 거리
 constexpr float    ASSIST_SEARCH_M    = 5.0f;  // 한쪽으로 이만큼 찾아도 없으면 반대쪽
 constexpr int      ASSIST_MAX_FLIPS   = 4;     // 방향을 이만큼 바꿔도 못 찾으면 경로 없음
-constexpr float    ASSIST_FINISH_M    = 0.5f;  // 출발점까지 이만큼 남으면 도착
-constexpr float    ASSIST_END_STOP_M  = 2.0f;  // 마지막 구간에서 막혀 멈췄고 이만큼 안이면 도착
+constexpr float    ASSIST_FINISH_M    = 0.5f;  // 마지막 구간이 이만큼 남고 출발점까지 직선 거리도 ARRIVE_RADIUS_M 안이면 도착
+constexpr float    ASSIST_END_STOP_M  = 2.0f;  // 마지막 구간에서 막혀 멈췄고 출발점까지 직선 거리가 이만큼 안이면 도착
 constexpr uint32_t COAST_AFTER_MS     = 400;   // 복귀 중 센서가 이만큼 끊기면 직전 걸음 속도로 위치를 이어 셈(추측 항법)
 constexpr uint32_t COAST_MAX_MS       = 20000; // 이어 세는 최대 시간
 

@@ -49,8 +49,17 @@ void ReturnAssist::probe(int side, float m, uint32_t now) {
 
 bool ReturnAssist::pass(float x, float y, uint32_t now) {
   while (k_ < n_ && !probing_ && !searching_) {
-    float left = legLen() - along(x, y);
-    if (left > (k_ == n_ - 1 ? cfg::ASSIST_FINISH_M : 0.0f)) return false;
+    const bool last = k_ == n_ - 1;
+    if (legLen() - along(x, y) > (last ? cfg::ASSIST_FINISH_M : 0.0f)) return false;
+    if (last && dist2d(x, y, key_[k_].x, key_[k_].y) > cfg::ARRIVE_RADIUS_M) {
+      // 출발점 옆으로 벗어난 채 지나쳤다: 도착이 아니다. 지금 자리에서 출발점까지를 새 마지막 구간으로 삼는다
+      key_[0] = {x, y, key_[k_ - 1].route};
+      key_[1] = key_[k_];
+      n_ = 2;
+      k_ = 1;
+      startLeg(now);
+      return false;
+    }
     if (++k_ < n_) startLeg(now);
   }
   return k_ >= n_;
@@ -95,7 +104,7 @@ ReturnAssist::Event ReturnAssist::stalled(float& x, float& y, uint32_t now) {
   float turn = last ? 0 : wrap180(planarBearing(key_[k_ + 1].x - key_[k_].x, key_[k_ + 1].y - key_[k_].y) - legDir_);
   if (!searching_) {
     const float near = cfg::ASSIST_NEAR_M + cfg::ASSIST_NEAR_RATIO * legLen();
-    if (last && left <= cfg::ASSIST_END_STOP_M) { k_ = n_; return Event::ARRIVED; }
+    if (last && dist2d(x, y, key_[k_].x, key_[k_].y) <= cfg::ASSIST_END_STOP_M) { k_ = n_; return Event::ARRIVED; }
     if (!last && left <= near) {  // 구간 끝 근처에서 막힘 = 모퉁이 벽에 닿음
       x = key_[k_].x;
       y = key_[k_].y;
