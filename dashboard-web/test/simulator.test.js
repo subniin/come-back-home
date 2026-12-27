@@ -57,7 +57,8 @@ test('대표 시험: 조건마다 2회씩 두 안내, 벨트 줄을 store가 읽
     const twin = runs.find((x) => x.id === r.id && x.pick === r.pick && x.guide !== r.guide);
     assert.equal(twin.run, r.run); // 같은 사람
     const back = frameIndex(r.frames, eventTime(r, '복귀 시작') - 200);
-    assert.deepEqual(twin.frames.slice(0, back), r.frames.slice(0, back)); // 들어갈 때는 똑같이 걷는다
+    const walked = (x) => x.frames.slice(0, back).map((f) => f.slice(0, 4)); // 진짜 위치와 방향. 벨트가 계산한 위치는 박자 보정 때문에 다를 수 있다
+    assert.deepEqual(walked(twin), walked(r)); // 들어갈 때는 똑같이 걷는다
     assert.ok(r.route.length > 2 && Math.hypot(...r.route.at(-1)) < 0.01);
     assert.equal(r.lines.some(([, s]) => s.startsWith('ASSIST,')) && r.guide === 'old', false);
   }

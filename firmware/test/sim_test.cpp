@@ -593,7 +593,6 @@ static void testSlowStep() {
     }
   };
   const float L = c.stepLen();
-  c.onCommand("ASSIST ON", T);
   c.onCommand("START", T);
   go(0, 1, 600); go(0, 10, 700);
   CHECK(fabsf(c.y() - 11 * L) < 0.01f, "0.7초 이하 간격은 기본 보폭");
@@ -602,6 +601,7 @@ static void testSlowStep() {
   go(0, 1, 1400); go(0, 1, 2000);
   CHECK(fabsf(c.y() - 19.2f * L) < 0.01f, "1.4초 간격은 하한 0.6배, 한 걸음 놓친 간격은 직전 비율 유지");
   go(0, 9, 600);
+  c.onCommand("ASSIST ON", T);
   c.onCommand("RETURN", T);
   go(180, 6, 1000);
   const float y0 = c.y();
@@ -609,6 +609,61 @@ static void testSlowStep() {
   for (int i = 0; i < 200; i++) { T += 20; c.tick(T); }  // 4초 끊김
   int n = (int)lroundf((y0 - c.y()) / (0.7f * L));
   CHECK(n >= 2 && fabsf(y0 - c.y() - n * 0.7f * L) < 0.01f, "끊긴 동안에도 직전 느린 걸음과 같은 보폭으로 이어 셈");
+}
+
+// 개선 안내: 못 미친 채 도착이라고 하던 원인마다 하나씩(놓친 걸음, 두 번 센 걸음, 이른 알림)
+static void testAssistShortArrival() {
+  printf("\n[16] ASSIST 걸음 박자와 도착 시점\n");
+  const float L = cfg::STEP_LENGTH_M;
+  struct Walk {
+    Controller c;
+    Walk(bool on) { c.begin(motorWrite, logFn); c.onCommand(on ? "ASSIST ON" : "ASSIST OFF", T); c.onCommand("START", T); }
+    void idle(float h, int ms) { for (int e = 0; e < ms; e += 50) { T += 50; c.onHeading(h, T); c.tick(T); } }
+    void go(float h, int n, int ms = 600) { for (int i = 0; i < n && c.phase() != Phase::ARRIVED; i++) { idle(h, ms); c.onStep(h, T); } }
+  };
+  { Walk w(true), o(false);
+    for (Walk* k : {&w, &o}) { k->go(0, 8); k->idle(0, 600); k->go(0, 8); }  // 17걸음 중 9번째를 센서가 놓침
+    CHECK(fabsf(w.c.y() - 17 * L) < 0.01f, "놓친 한 걸음을 채워 17걸음 거리");
+    CHECK(o.c.y() < 16.7f * L, "기존 안내는 전과 같이 센 걸음만 씀"); }
+  { Walk w(true);
+    w.go(0, 8); w.idle(90, 600); w.go(90, 1);  // 도느라 한 박자 쉼
+    CHECK(w.c.x() < 1.01f * L, "꺾느라 멈춘 시간은 놓친 걸음으로 세지 않음"); }
+  { Walk w(true);
+    w.go(0, 8); w.go(0, 1, 300); w.go(0, 1, 300); w.go(0, 7);  // 9번째 신호는 앞 걸음의 메아리
+    CHECK(fabsf(w.c.y() - 16 * L) < 0.01f, "박자의 절반에 온 신호는 걸음으로 세지 않음");
+    const float y = w.c.y();
+    w.go(0, 40, 300);
+    CHECK(w.c.y() - y > 37 * L, "정말 빨리 걸으면 곧 새 박자를 따라감"); }
+  { Walk w(true);
+    w.go(0, 20); w.c.onCommand("RETURN", T); w.go(180, 6);
+    const float y = w.c.y();
+    for (int i = 0; i < 12; i++) { T += 50; w.c.tick(T); }  // 0.6초 끊김: 그동안 한 걸음을 이어 셈
+    T += 50; w.c.onHeading(180, T);
+    w.idle(180, 550); w.c.onStep(180, T);
+    CHECK(y - w.c.y() > 1.5f * L && y - w.c.y() < 2.01f * L, "끊긴 동안 이어 센 걸음을 놓친 걸음으로 또 세지 않음"); }
+  { Walk w(true);
+    w.go(0, 20); w.c.onCommand("RETURN", T);
+    float before = 9;
+    while (w.c.phase() == Phase::RETURNING && w.c.y() > -3) { before = w.c.y(); w.go(180, 1); }
+    CHECK(w.c.phase() == Phase::ARRIVED && w.c.y() < -0.39f && before > -0.4f, "계산한 출발점을 0.4 m 지나서야 도착을 알림"); }
+  { Walk w(true);
+    w.go(0, 20); w.c.onCommand("RETURN", T); w.go(180, 19);
+    w.idle(180, 4500);
+    CHECK(w.c.phase() == Phase::ARRIVED, "출발점에 못 미쳐도 벽에 막혀 멈추면 도착을 알림"); }
+  { Walk w(true);
+    w.go(0, 20); w.c.onCommand("RETURN", T); w.go(180, 20); w.go(120, 1); w.go(180, 1);  // 옆으로 0.6 m, 앞으로 1 m 지나침
+    CHECK(w.c.phase() == Phase::ARRIVED, "지나친 거리를 옆으로 벗어난 것으로 보고 되돌려 보내지 않음"); }
+  for (float face : {180.0f, 90.0f, 0.0f, 270.0f}) {
+    Walk w(true);
+    w.go(0, 20); w.c.onCommand("RETURN", T); w.go(180, 20);  // 계산한 출발점에 딱 섰다
+    w.idle(face, 3000);
+    CHECK(w.c.phase() == Phase::RETURNING, "잠깐(3초) 선 것으로는 도착이라고 하지 않음");
+    w.idle(face, 3000);
+    CHECK(w.c.phase() == Phase::ARRIVED, "출발점에 와서 멈추면 어느 쪽을 보고 있어도 도착을 알림"); }
+  { Walk w(true);
+    w.go(0, 20); w.c.onCommand("RETURN", T); w.go(180, 17);  // 2.1 m 앞
+    w.idle(0, 60000);
+    CHECK(w.c.phase() == Phase::RETURNING, "출발점에 못 미친 채 다른 쪽을 보고 서 있으면 도착이 아님"); }
 }
 
 int main(int argc, char** argv) {
@@ -629,6 +684,7 @@ int main(int argc, char** argv) {
   testAssistArrival();
   testSlowStep();
   testAssistStallAndLoop();
+  testAssistShortArrival();
   printf("\n==== %s (%d failures) ====\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails ? 1 : 0;
 }

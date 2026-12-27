@@ -68,8 +68,11 @@ async def size(b, w, h):
                 run = json.loads((ROOT / f'sim/run-{v["id"]}-{pick}{"-old" if guide == "old" else ""}.json').read_text(encoding='utf8'))
                 await g.wait_for_function(f'(() => {{ const r = window.__sim.run; return window.__sim.variant.id === "{v["id"]}" && r.pick === "{pick}" && r.guide === "{guide}" && r.distM === {run["distM"]}; }})()', timeout=8000)
                 # 끝으로 옮기면 결과 제목이 결과 파일과 같아야 한다
-                await g.evaluate('window.__sim.seek(1e9)'); await g.wait_for_timeout(60)
+                await g.evaluate('window.__sim.seek(1e9)')
                 want = {'success': '성공', 'falseArrival': '잘못된 도착', 'notArrived': '막힌 길' if run['reason'] == 'blocked' else '미도착'}[run['outcome']]
+                # 컴퓨터가 바쁘면 화면이 늦게 그려지므로 제목이 바뀔 때까지 기다린다. 끝내 다르면 아래에서 걸린다
+                try: await g.wait_for_function(f'document.querySelector("#title").textContent.includes("{want}")', timeout=3000)
+                except Exception: pass
                 title = await g.inner_text('#title')
                 if want not in title: say(f'{v["id"]} {guide} {pick} 제목 {title} != {want}')
         rows = await g.evaluate('[...document.querySelectorAll("#score tr")].filter(r => r.offsetHeight).map(r => [...r.querySelectorAll("td")].filter(d => d.offsetWidth).map(d => +d.textContent))')
