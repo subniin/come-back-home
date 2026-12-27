@@ -112,9 +112,10 @@ void Controller::onStep(float h, uint32_t now) {
   if (now - lastStepMs_ <= cfg::STEP_HEADING_GAP_MS) stepGapMs_ = stepGapMs_ ? (stepGapMs_ * 3 + (now - lastStepMs_)) / 4 : now - lastStepMs_;
   lastStepMs_ = now;
   lastStepScale_ = scale;
-  float stepM = stepLen_ * scale;
-  float px = x_, py = y_;
+  slowCut_ += 1 - scale;
   const bool assist = assistOn_ && phase_ == Phase::RETURNING;
+  float stepM = stepLen_ * (1 - slowGain_ * (1 - scale));
+  float px = x_, py = y_;
   x_ += stepM * sinf(sh * DEG2RAD);
   y_ += stepM * cosf(sh * DEG2RAD);
   steps_++;
@@ -124,7 +125,7 @@ void Controller::onStep(float h, uint32_t now) {
     rec_.onStep(px, py, x_, y_, sh);
     if (rec_.full()) logf("WARN,graph full - 노드/간선 한도 초과");
   }
-  if (assist) assistEvent(assist_.onStep(stepM, heading_, x_, y_, now), now);
+  if (assist) assistEvent(assist_.onStep(stepM, heading_, x_, y_), now);
   if (track_) logf("STEP,%lu,%.2f,%.2f,%.1f", (unsigned long)now, x_, y_, sh);
   if (phase_ == Phase::RETURNING) {
     // 누적 오차 보정: 실제로 꺾은 지점이 기록된 모퉁이 근처면 위치를 그 모퉁이 기준으로 맞춤
@@ -149,7 +150,7 @@ void Controller::startMission(uint32_t now) {
   belt_.allOff();
   guideDir_ = 255;
   x_ = 0; y_ = 0;
-  steps_ = 0; distM_ = 0; lastStepMs_ = 0; lastStepScale_ = 1.0f; testOn_ = false;
+  steps_ = 0; distM_ = 0; lastStepMs_ = 0; lastStepScale_ = 1.0f; slowCut_ = 0; testOn_ = false;
   rec_.begin(&graph_, x_, y_, heading_);  // 0번 노드 = 출발점(탈출구)
   phase_ = Phase::RECORDING;
   belt_.playOnce(Signal::CONFIRM);
@@ -237,10 +238,10 @@ void Controller::coast(uint32_t now) {
   while (now >= coastMs_ && remainingM() > cfg::ASSIST_FINISH_M + 2 * stepLen_ && now - lastImuMs_ <= cfg::COAST_MAX_MS && phase_ == Phase::RETURNING) {
     if (guideDir_ != 0) return;  // 꺾을 자리: 제대로 돌았는지 알 수 없으므로 위치를 더 옮기지 않고 센서를 기다린다
     coastMs_ += stepGapMs_;
-    const float m = stepLen_ * lastStepScale_;  // 끊기기 직전 걸음과 같은 보폭
+    const float m = stepLen_ * (1 - slowGain_ * (1 - lastStepScale_));  // 끊기기 직전 걸음과 같은 보폭
     x_ += m * sinf(heading_ * DEG2RAD);
     y_ += m * cosf(heading_ * DEG2RAD);
-    assistEvent(assist_.onStep(m, heading_, x_, y_, now), now);
+    assistEvent(assist_.onStep(m, heading_, x_, y_), now);
     updateGuidance(now);
   }
 }
@@ -317,7 +318,7 @@ void Controller::onCommand(const char* line, uint32_t now) {
     logf("ASSIST ON/OFF   (개선 복귀 안내: 막힘 추론, 구간 따라가기. 기본 꺼짐)");
     logf("GRAD ON/OFF | GRAD WEAK 0-255   (방향 진동 세기 차등: 목표 강하게, 양옆 약하게)");
     logf("TEST BEGIN <id> | TEST END   (테스트 로그: 기록 초기화 + TESTLOG/TESTSUM)");
-    logf("STEPLEN <m> | HEADOFF <deg> | CAL | CAL RESET   (보폭/헤딩 보정, 재부팅 후 유지)");
+    logf("STEPLEN <m> | HEADOFF <deg> | SLOWSTEP <0~1.5> | CAL | CAL RESET   (보폭/헤딩 보정, 재부팅 후 유지)");
   }
   // ---- 미션 ----
   else if (eq(c, "START"))  startMission(now);
@@ -395,12 +396,21 @@ void Controller::onCommand(const char* line, uint32_t now) {
     calChanged();
     logf("CAL,headoff=%.1f", headOff_);
   }
+  else if (eq(c, "SLOWSTEP") && n >= 2) {
+    if (calBusy("SLOWSTEP", false)) return;
+    char* e;
+    double v = strtod(tok[1], &e);
+    if (*e || !(v >= 0 && v <= 1.5)) { logf("ERR,SLOWSTEP 0~1.5"); return; }
+    slowGain_ = (float)v;
+    calChanged();
+    logf("CAL,slow=%.2f", slowGain_);
+  }
   else if (eq(c, "CAL")) {
     if (n >= 2 && eq(tok[1], "RESET")) {
       if (calBusy("CAL", false)) return;
-      stepLen_ = cfg::STEP_LENGTH_M; headOff_ = 0; calChanged();
+      stepLen_ = cfg::STEP_LENGTH_M; headOff_ = 0; slowGain_ = cfg::STEP_SLOW_GAIN; calChanged();
     }
-    logf("CAL,steplen=%.3f,headoff=%.1f", stepLen_, headOff_);
+    logf("CAL,steplen=%.3f,headoff=%.1f,slow=%.2f", stepLen_, headOff_, slowGain_);
   }
   // ---- 로그 ----
   else if (eq(c, "SNAP") && n >= 2) { snapOn_ = eq(tok[1], "ON"); logf("SNAP,%s", snapOn_ ? "ON" : "OFF"); }
@@ -421,11 +431,11 @@ void Controller::onCommand(const char* line, uint32_t now) {
 }
 
 void Controller::calChanged() {
-  if (calSave_ && !calSave_(stepLen_, headOff_)) logf("ERR,CAL save failed - 재부팅 후 이전 값");
+  if (calSave_ && !calSave_(stepLen_, headOff_, slowGain_)) logf("ERR,CAL save failed - 재부팅 후 이전 값");
 }
 
 // 기록한 경로·테스트 걸음이 한 가지 보폭·오프셋만 쓰도록 막는다. 응답: ERR,BUSY,<명령>,<단계 또는 TEST>
-//  - 보정값 변경(STEPLEN/HEADOFF/CAL RESET): IDLE에서만. 테스트 중, ARRIVED/NO_ROUTE(CANCEL로 기록이 이어질 수 있음)도 거절
+//  - 보정값 변경(STEPLEN/HEADOFF/SLOWSTEP/CAL RESET): IDLE에서만. 테스트 중, ARRIVED/NO_ROUTE(CANCEL로 기록이 이어질 수 있음)도 거절
 //  - TEST BEGIN: IDLE/ARRIVED/NO_ROUTE와 테스트 중(재시작)에 허용. 복귀 중과 테스트가 아닌 기록 중은 거절
 bool Controller::calBusy(const char* cmd, bool testBegin) {
   bool ok = testBegin ? (phase_ != Phase::RETURNING && !(phase_ == Phase::RECORDING && !testOn_))
@@ -436,12 +446,14 @@ bool Controller::calBusy(const char* cmd, bool testBegin) {
 }
 
 // 부팅 때 NVS 값을 넣는다. 범위 밖이거나 NaN이면 그 값만 기본값으로
-bool Controller::setCal(float stepLenM, float headOffDeg) {
+bool Controller::setCal(float stepLenM, float headOffDeg, float slowGain) {
   bool okLen = stepLenM >= 0.3f && stepLenM <= 1.2f;
   bool okOff = headOffDeg >= -180.0f && headOffDeg <= 180.0f;
   stepLen_ = okLen ? stepLenM : cfg::STEP_LENGTH_M;
+  bool okSlow = slowGain >= 0 && slowGain <= 1.5f;
   headOff_ = okOff ? headOffDeg : 0;
-  return okLen && okOff;
+  slowGain_ = okSlow ? slowGain : cfg::STEP_SLOW_GAIN;
+  return okLen && okOff && okSlow;
 }
 
 // 경로 기록을 START와 같이 초기화하고 테스트 시작 (테스트 중이면 이전 테스트를 중단 표시로 끝내고 다시 시작)
@@ -458,8 +470,8 @@ void Controller::testBegin(const char* id, uint32_t now) {
 
 void Controller::testEnd(uint32_t now) {
   if (!testOn_) { logf("ERR,TEST BEGIN 먼저"); return; }
-  logf("TESTSUM,%s,steps=%d,x=%.2f,y=%.2f,head=%.1f,dist=%.2f,steplen=%.3f,headoff=%.1f,snap=%d", testId_, steps_, x_, y_,
-       heading_, distM_, stepLen_, headOff_, snapOn_ ? 1 : 0);
+  logf("TESTSUM,%s,steps=%d,x=%.2f,y=%.2f,head=%.1f,dist=%.2f,steplen=%.3f,headoff=%.1f,snap=%d,slow=%.2f,cut=%.2f", testId_, steps_, x_, y_,
+       heading_, distM_, stepLen_, headOff_, snapOn_ ? 1 : 0, slowGain_, slowCut_);
   logf("TESTLOG,END,%s,%lu", testId_, (unsigned long)now);
   testOn_ = false;
   // 테스트 경로로 복귀하지 않게 IDLE로. 이제 보정값을 바꿀 수 있다

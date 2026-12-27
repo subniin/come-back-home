@@ -546,10 +546,40 @@ static void testAssistArrival() {
   c.onCommand("START", T);
   go(0, 10);
   c.onCommand("RETURN", T);
-  go(140, 13);
-  CHECK(c.phase() == Phase::RETURNING && fabsf(c.y()) < 0.5f && dist2d(c.x(), c.y(), 0, 0) > 5, "옆으로 5 m 넘게 벗어나 출발점 줄에 닿으면 도착이 아님");
+  go(140, 14);
+  CHECK(c.phase() == Phase::RETURNING && fabsf(c.y()) < 0.6f && dist2d(c.x(), c.y(), 0, 0) > 5, "옆으로 5 m 넘게 벗어나 출발점 줄에 닿으면 도착이 아님");
   go(planarBearing(-c.x(), -c.y()), 12);
   CHECK(c.phase() == Phase::ARRIVED && dist2d(c.x(), c.y(), 0, 0) <= cfg::ARRIVE_RADIUS_M, "출발점 쪽으로 걸어 1 m 안에 들어오면 도착");
+}
+
+// 개선 안내: 벽 앞에서 몸이 조금씩 흔들려도 막힌 시간을 이어 세고, 들렀다 나온 방에는 다시 들어가지 않는다
+static void testAssistStallAndLoop() {
+  printf("\n[15] ASSIST 막힘 시간과 고리 건너뛰기\n");
+  auto idle = [](Controller& c, float h, int ms) { for (int e = 0; e < ms; e += 50) { T += 50; c.onHeading(h, T); c.tick(T); } };
+  auto go = [&](Controller& c, float h, int n) { for (int i = 0; i < n; i++) { idle(c, h, 600); c.onStep(h, T); } };
+  auto probed = [] { for (auto& l : allLines) if (l.rfind("ASSIST,PROBE", 0) == 0) return true; return false; };
+  {
+    Controller c; c.begin(motorWrite, logFn);
+    c.onCommand("ASSIST ON", T); c.onCommand("START", T);
+    go(c, 0, 20); c.onCommand("RETURN", T); go(c, 180, 5);
+    allLines.clear();
+    for (int i = 0; i < 6; i++) idle(c, i % 2 ? 165 : 195, 1000);  // 걸음 없이 6초, 1초마다 좌우로 15도
+    CHECK(probed(), "가리킨 쪽에서 15도씩 흔들려도 막힘을 알아챔");
+    Controller d; d.begin(motorWrite, logFn);
+    d.onCommand("ASSIST ON", T); d.onCommand("START", T);
+    go(d, 0, 20); d.onCommand("RETURN", T); go(d, 180, 5);
+    allLines.clear();
+    idle(d, 0, 8000);
+    CHECK(!probed(), "반대쪽을 보고 서 있는 시간은 막힘으로 세지 않음");
+  }
+  for (bool on : {false, true}) {
+    Controller c; c.begin(motorWrite, logFn);
+    c.onCommand(on ? "ASSIST ON" : "ASSIST OFF", T); c.onCommand("START", T);
+    go(c, 0, 15); go(c, 90, 12); go(c, 180, 8); go(c, 0, 8); go(c, 90, 12);  // 동쪽으로 가다 남쪽 방에 들렀다 나옴
+    c.onCommand("RETURN", T);
+    const float left = on ? c.assist().remainingM(c.x(), c.y()) : c.guide().remainingM(c.x(), c.y()), straight = 39 * cfg::STEP_LENGTH_M;
+    CHECK(on ? fabsf(left - straight) < 2.5f : left > straight + 8, on ? "개선 안내: 방을 건너뛴 길이" : "기존 안내: 지나온 그대로 방까지 되짚음");
+  }
 }
 
 // 느린 걸음 보폭 축소가 위치, 거리, 끊긴 동안의 추측 항법에 똑같이 쓰인다
@@ -598,6 +628,7 @@ int main(int argc, char** argv) {
   testGradientSignals();
   testAssistArrival();
   testSlowStep();
+  testAssistStallAndLoop();
   printf("\n==== %s (%d failures) ====\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails ? 1 : 0;
 }

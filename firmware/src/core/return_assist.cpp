@@ -6,21 +6,29 @@ namespace chh {
 
 void ReturnAssist::begin(const PathGraph& g, const uint8_t* route, int len, uint32_t now) {
   // 거의 한 줄로 이어지는 노드는 빼고 꺾이는 점만 남긴다(직선 구간 자동 노드 제거)
-  n_ = 0;
+  // 기록에서 같은 노드로 되돌아온 고리(막다른 방에 들렀다 나온 길)는 건너뛴다. 남는 길도 모두 실제로 걸었던 길이다
+  uint8_t keep[cfg::MAX_TRAIL];  // route의 몇 번째를 쓸지
+  int m = 0;
   for (int i = 0; i < len; i++) {
-    const GNode& p = g.node(route[i]);
-    if (n_ > 0 && i < len - 1) {
-      const GNode& q = g.node(route[i + 1]);
+    for (int j = len - 1; j > i; j--) if (route[j] == route[i]) { i = j; break; }
+    keep[m++] = (uint8_t)i;
+  }
+  n_ = 0;
+  for (int i = 0; i < m; i++) {
+    const GNode& p = g.node(route[keep[i]]);
+    if (n_ > 0 && i < m - 1) {
+      const GNode& q = g.node(route[keep[i + 1]]);
       const Key& a = key_[n_ - 1];
       if (dist2d(a.x, a.y, p.x, p.y) < 0.1f) continue;
       float bend = wrap180(planarBearing(q.x - p.x, q.y - p.y) - planarBearing(p.x - a.x, p.y - a.y));
       if (fabsf(bend) < cfg::ASSIST_BEND_DEG) continue;
     }
-    key_[n_++] = {p.x, p.y, i};
+    key_[n_++] = {p.x, p.y, keep[i]};
   }
   k_ = 1;
   sector_ = 255;
-  startLeg(now);
+  lastMs_ = now;
+  startLeg();
 }
 
 float ReturnAssist::legLen() const { return dist2d(key_[k_ - 1].x, key_[k_ - 1].y, key_[k_].x, key_[k_].y); }
@@ -33,21 +41,21 @@ float ReturnAssist::across(float x, float y) const {
   return (x - key_[k_ - 1].x) * cosf(r) - (y - key_[k_ - 1].y) * sinf(r);
 }
 
-void ReturnAssist::startLeg(uint32_t now) {
+void ReturnAssist::startLeg() {
   if (k_ < n_) legDir_ = planarBearing(key_[k_].x - key_[k_ - 1].x, key_[k_].y - key_[k_ - 1].y);
   forward_ = 0;
   probing_ = searching_ = false;
-  quietFrom_ = now;
+  quietMs_ = 0;
 }
 
-void ReturnAssist::probe(int side, float m, uint32_t now) {
+void ReturnAssist::probe(int side, float m) {
   side_ = side;
   probeLeft_ = m;
   probing_ = true;
-  quietFrom_ = now;
+  quietMs_ = 0;
 }
 
-bool ReturnAssist::pass(float x, float y, uint32_t now) {
+bool ReturnAssist::pass(float x, float y) {
   while (k_ < n_ && !probing_ && !searching_) {
     const bool last = k_ == n_ - 1;
     if (legLen() - along(x, y) > (last ? cfg::ASSIST_FINISH_M : 0.0f)) return false;
@@ -57,16 +65,16 @@ bool ReturnAssist::pass(float x, float y, uint32_t now) {
       key_[1] = key_[k_];
       n_ = 2;
       k_ = 1;
-      startLeg(now);
+      startLeg();
       return false;
     }
-    if (++k_ < n_) startLeg(now);
+    if (++k_ < n_) startLeg();
   }
   return k_ >= n_;
 }
 
-ReturnAssist::Event ReturnAssist::onStep(float m, float heading, float& x, float& y, uint32_t now) {
-  quietFrom_ = now;
+ReturnAssist::Event ReturnAssist::onStep(float m, float heading, float& x, float& y) {
+  quietMs_ = 0;
   if (k_ >= n_) return Event::ARRIVED;
   Event e = Event::NONE;
   float r = legDir_ * DEG2RAD;
@@ -90,15 +98,15 @@ ReturnAssist::Event ReturnAssist::onStep(float m, float heading, float& x, float
       y += c * sinf(r);
     }
   }
-  return pass(x, y, now) ? Event::ARRIVED : e;
+  return pass(x, y) ? Event::ARRIVED : e;
 }
 
-ReturnAssist::Event ReturnAssist::stalled(float& x, float& y, uint32_t now) {
+ReturnAssist::Event ReturnAssist::stalled(float& x, float& y) {
   const float left = legLen() - along(x, y);
   const bool last = k_ == n_ - 1;
   if (probing_) {  // 옆도 막혔다: 반대쪽으로, 시작한 자리를 지나서까지
     if (++flips_ >= cfg::ASSIST_MAX_FLIPS) return Event::LOST;
-    probe(-side_, fabsf(net_) + cfg::ASSIST_PROBE_M, now);
+    probe(-side_, fabsf(net_) + cfg::ASSIST_PROBE_M);
     return Event::PROBE;
   }
   float turn = last ? 0 : wrap180(planarBearing(key_[k_ + 1].x - key_[k_].x, key_[k_ + 1].y - key_[k_].y) - legDir_);
@@ -109,7 +117,7 @@ ReturnAssist::Event ReturnAssist::stalled(float& x, float& y, uint32_t now) {
       x = key_[k_].x;
       y = key_[k_].y;
       k_++;
-      startLeg(now);
+      startLeg();
       return Event::CORNER;
     }
     searching_ = true;
@@ -120,34 +128,36 @@ ReturnAssist::Event ReturnAssist::stalled(float& x, float& y, uint32_t now) {
     int side = across(x, y) > 0 ? -1 : 1;
     if (earlyTurn_) side = wrap180(planarBearing(key_[k_ - 1].x - key_[k_ - 2].x, key_[k_ - 1].y - key_[k_ - 2].y) - legDir_) > 0 ? 1 : -1;
     else if (!last && left < 0.4f * legLen()) side = turn > 0 ? 1 : -1;
-    probe(side, cfg::ASSIST_PROBE_M, now);
+    probe(side, cfg::ASSIST_PROBE_M);
     return Event::PROBE;
   }
   // 옆으로 옮겼는데도 앞이 막힘
   if (!earlyTurn_ && !last && left < 0.4f * legLen() && turn * net_ > 0 && fabsf(net_) >= 2 * cfg::ASSIST_PROBE_M) {
     k_++;  // 다음 구간 방향으로는 계속 열려 있다: 이미 모퉁이를 돌았다고 본다
     float d = fabsf(net_);
-    startLeg(now);
+    startLeg();
     x = key_[k_ - 1].x + d * sinf(legDir_ * DEG2RAD);
     y = key_[k_ - 1].y + d * cosf(legDir_ * DEG2RAD);
     return Event::CORNER;
   }
   if (fabsf(net_) >= cfg::ASSIST_SEARCH_M && net_ * side_ > 0) {
     if (++flips_ >= cfg::ASSIST_MAX_FLIPS) return Event::LOST;
-    probe(-side_, fabsf(net_) + cfg::ASSIST_PROBE_M, now);
+    probe(-side_, fabsf(net_) + cfg::ASSIST_PROBE_M);
   } else {
-    probe(side_, cfg::ASSIST_PROBE_M, now);
+    probe(side_, cfg::ASSIST_PROBE_M);
   }
   return Event::PROBE;
 }
 
 ReturnAssist::Event ReturnAssist::update(float heading, float& x, float& y, uint32_t now, bool coasting) {
-  if (k_ >= n_ || pass(x, y, now)) return Event::ARRIVED;
+  if (k_ >= n_ || pass(x, y)) return Event::ARRIVED;
   Event e = Event::NONE;
-  if (coasting) quietFrom_ = now;
-  else if (now - quietFrom_ >= cfg::ASSIST_STALL_MS) {
-    quietFrom_ = now;
-    if (sector_ == 0) e = stalled(x, y, now);  // 가리킨 쪽을 보고 있을 때만 막힘으로 본다
+  if (coasting) quietMs_ = 0;
+  else if (facing_) quietMs_ += now - lastMs_;  // 가리킨 쪽을 대체로 보고 있을 때만 센다. 벽 앞에서 방향이 흔들려도 0으로 돌리지 않는다
+  lastMs_ = now;
+  if (quietMs_ >= cfg::ASSIST_STALL_MS) {
+    quietMs_ = 0;
+    e = stalled(x, y);
     if (e == Event::ARRIVED || e == Event::LOST) return e;
   }
   float want = legDir_;
@@ -156,7 +166,7 @@ ReturnAssist::Event ReturnAssist::update(float heading, float& x, float& y, uint
   const float rel = wrap180(want - heading);
   uint8_t s = sectorOf(rel, sector_, cfg::SECTOR_HYST_DEG);
   if (s == 0 && sector_ != 0 && fabsf(rel) > cfg::ASSIST_FRONT_DEG) s = rel > 0 ? 1 : 7;
-  if (s != sector_) quietFrom_ = now;
+  facing_ = fabsf(rel) <= cfg::ASSIST_FACING_DEG;
   sector_ = s;
   return e;
 }

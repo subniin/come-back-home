@@ -37,10 +37,11 @@ class Controller {
 
   // ---- 보정값 (런타임 보폭 / 헤딩 오프셋). NVS 저장은 main.cpp가 saver 콜백으로 처리 ----
   //   saver는 저장 성공 여부를 돌려준다. setCal은 부팅 때 NVS 값을 받으며, 범위 밖·NaN이면 기본값으로 바꾸고 false
-  using CalSaveFn = bool (*)(float stepLenM, float headOffDeg);
-  bool  setCal(float stepLenM, float headOffDeg);
+  using CalSaveFn = bool (*)(float stepLenM, float headOffDeg, float slowGain);
+  bool  setCal(float stepLenM, float headOffDeg, float slowGain = cfg::STEP_SLOW_GAIN);
   void  setCalSaver(CalSaveFn f) { calSave_ = f; }
   float stepLen() const { return stepLen_; }
+  float slowGain() const { return slowGain_; }
   float headOff() const { return headOff_; }
 
   // ---- 상태 조회 ----
@@ -56,6 +57,7 @@ class Controller {
   float    heading() const { return heading_; }
   const PathGraph&   graph() const { return graph_; }
   const ReturnGuide& guide() const { return guide_; }
+  const ReturnAssist& assist() const { return assist_; }
   const HapticBelt&  belt() const { return belt_; }
 
  private:
@@ -105,6 +107,7 @@ class Controller {
   bool coasting_ = false;
   float stepLen_ = cfg::STEP_LENGTH_M;  // 런타임 보폭 (STEPLEN)
   float headOff_ = 0;                   // 헤딩 오프셋(도) (HEADOFF) - 센서 입력 지점에서 한 번만 더함
+  float slowGain_ = cfg::STEP_SLOW_GAIN;  // 느린 걸음 보폭 축소를 적용하는 정도 (SLOWSTEP)
   CalSaveFn calSave_ = nullptr;
   bool     headReported_ = false;  // HEAD 보고 (reportHeading)
   uint32_t lastHeadMs_ = 0;
@@ -115,7 +118,8 @@ class Controller {
   int   steps_ = 0;                     // 미션 시작 후 걸음 수
   float distM_ = 0;                     // 걸음 누적 이동거리 (걸음마다 당시 보폭 합)
   uint32_t lastStepMs_ = 0;             // 직전 걸음 시각 (느린 걸음 보폭 축소, 추측 항법)
-  float    lastStepScale_ = 1.0f;       // 직전 걸음 보폭 비율 (1걸음 누락 시 1.0으로 튀는 것 방지)
+  float    lastStepScale_ = 1.0f;       // 직전 걸음 축소 비율, slowGain_ 적용 전 (1걸음 누락 시 1.0으로 튀는 것 방지)
+  float    slowCut_ = 0;                // 걸음마다 (1 - 축소 비율)의 합. TESTSUM의 cut
   int  snapCount_ = 0;  // DIR 시험 중: 복귀 안내가 진동을 덮어쓰지 않도록 잠시 멈춤 (OFF로 해제)
 };
 

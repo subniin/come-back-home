@@ -188,6 +188,7 @@ int main(int argc, char** argv) {
     Cond c;
     c.walls = false;
     Inputs s = zero;
+    s.v["slow_ratio"] = 1;  // 보정 때는 몰랐던 변화
     s.v["return_ratio"] = .8;
     Result r = simulate(c, s, 0);
     CHECK(!strcmp(r.reason, "arrived") && r.outcome == Outcome::FALSE_ARRIVAL, "보폭이 20%% 짧으면 벨트는 도착이라 하지만 %.2f m 떨어져 있어 실패", r.dist);
@@ -277,7 +278,7 @@ int main(int argc, char** argv) {
   {
     Trace z;
     Result r = simulate(Cond(), zero, 0, &z);
-    CHECK(fabs(r.stepLen - .7) < .002 && fabs(r.headOff) < .11 && z.tests.size() == 3, "오차가 없으면 STEPLEN %.3f, HEADOFF %.1f", r.stepLen, r.headOff);
+    CHECK(fabs(r.stepLen - .7) < .002 && fabs(r.headOff) < .11 && z.tests.size() == 6, "오차가 없으면 STEPLEN %.3f, HEADOFF %.1f", r.stepLen, r.headOff);
     std::vector<std::vector<cal::Test>> people;
     for (int i = 0; i < 6; i++) { Trace t; simulate(Cond(), in, i, &t); people.push_back(t.tests); }
     // 패널이 거절하는 경우: 걸음 누락, 흔들린 방향, 짧은 시험, TESTSUM 없음, 말이 안 되는 보폭
@@ -401,10 +402,10 @@ int main(int argc, char** argv) {
     };
     auto off = [](const Controller& k) { return hypot(k.x(), k.y()); };
     auto home = [](const Controller& k) { return norm360(atan2(-k.x(), -k.y()) * 180 / kPi); };
-    CHECK(drift(13, [&](Controller& k, auto&, auto&) { return off(k) > 5 && fabs(k.y()) < .5 && k.phase() == Phase::RETURNING; }), "출발점 줄에 닿아도 옆으로 5 m 넘게 벗어나 있으면 도착이 아님");
-    CHECK(drift(13, [&](Controller& k, auto&, auto& idle) { idle((float)home(k), 5000); return k.phase() != Phase::ARRIVED; }), "그 자리에서 출발점 쪽을 보고 멈춰도 도착이 아님");
+    CHECK(drift(14, [&](Controller& k, auto&, auto&) { return off(k) > 5 && fabs(k.y()) < .6 && k.phase() == Phase::RETURNING; }), "출발점 줄에 닿아도 옆으로 5 m 넘게 벗어나 있으면 도착이 아님");
+    CHECK(drift(14, [&](Controller& k, auto&, auto& idle) { idle((float)home(k), 5000); return k.phase() != Phase::ARRIVED; }), "그 자리에서 출발점 쪽을 보고 멈춰도 도착이 아님");
     CHECK(drift(11, [&](Controller& k, auto&, auto& idle) { idle(200, 5000); return k.guideDir() != 255 && fabs(k.y()) < 2 && off(k) > 4 && k.phase() != Phase::ARRIVED; }), "출발점 줄 2 m 안에서 멈춰도 옆으로 벗어나 있으면 도착이 아님");
-    CHECK(drift(13, [&](Controller& k, auto& walk, auto& idle) {
+    CHECK(drift(14, [&](Controller& k, auto& walk, auto& idle) {
       idle((float)home(k), 200);
       const bool front = k.guideDir() == 0;
       walk((float)home(k), 12);

@@ -4,6 +4,8 @@ import { parseStep } from './lineProtocol.js';
 export const STEPLEN_MIN = 0.3;
 export const STEPLEN_MAX = 1.2;
 export const MIN_HEADING_STEPS = 5;
+/** 벨트가 걸음 수의 이 비율 넘게 줄여 센(TESTSUM cut) 시험은 느린 걸음 시험으로 본다 */
+export const SLOW_CUT = 0.05;
 /** STEP 헤딩 원형 표준편차가 이보다 크면 직선으로 걷지 않은 것으로 보고 HEADOFF를 권장하지 않는다 */
 export const MAX_HEADING_STD = 15;
 
@@ -65,7 +67,7 @@ export function parseCal(line) {
   const p = String(line ?? '').trim().split(',');
   if (p[0] !== 'CAL' || p.length < 2) return null;
   const kv = parseKv(p.slice(1));
-  return 'steplen' in kv || 'headoff' in kv ? kv : null;
+  return 'steplen' in kv || 'headoff' in kv || 'slow' in kv ? kv : null;
 }
 
 /**
@@ -110,7 +112,7 @@ export function analyzeTest(input) {
     measuredDist: null, trueDistance: null, distErrPct: null, endErrM: null,
     steps: 0, headingMean: null, headingStd: null, headingOffsetErr: null,
     gapIntervals: 0, gapOutliers: 0,
-    steplenNew: null, headoffNew: null, weight: 0,
+    steplenNew: null, headoffNew: null, weight: 0, cut: 0, sumSteps: 0,
   };
 
   const steps = lines.map(parseStep).filter(Boolean);
@@ -135,6 +137,8 @@ export function analyzeTest(input) {
   r.id = sum.id;
   r.applied = { steplen: sum.steplen ?? null, headoff: sum.headoff ?? null };
   r.measuredDist = sum.dist ?? null;
+  r.cut = sum.cut ?? 0;
+  r.sumSteps = sum.steps ?? 0;
 
   // 보폭
   const ok = (v) => Number.isFinite(v);
@@ -184,18 +188,27 @@ export function analyzeTest(input) {
 }
 
 // ---- 여러 테스트 합산 ----
-/** 거리 가중 평균 보폭, 원형 평균 헤딩 오프셋. 표본이 없으면 값은 null이고 이유를 준다. */
+/**
+ * 거리 가중 평균 보폭, 원형 평균 헤딩 오프셋. 보통 걸음 시험이 있으면 느린 걸음 시험은 보폭에 넣지 않고,
+ * 벨트가 느린 걸음을 얼마나 줄여야 거리가 맞는지(slow, SLOWSTEP)에 쓴다. 표본이 없으면 값은 null이고 이유를 준다.
+ */
 export function combineTests(results) {
   // 걸음 간격 이상치가 있는 테스트는 검출이 틀렸을 수 있어 통째로 뺀다
   const bad = results.filter((r) => r.gapOutliers > 0);
   const good = results.filter((r) => !(r.gapOutliers > 0));
-  const sl = good.filter((r) => r.steplenNew != null);
+  const isSlow = (r) => r.cut > SLOW_CUT * r.sumSteps;
+  const len = good.filter((r) => r.steplenNew != null);
+  const normal = len.filter((r) => !isSlow(r));
+  const sl = normal.length ? normal : len;
+  const slow = normal.length ? len.filter(isSlow) : [];
   const ho = good.filter((r) => r.headoffNew != null);
-  const out = { steplen: null, steplenStd: null, steplenN: sl.length, headoff: null, headoffStd: null, headoffN: ho.length, excluded: bad.length, notes: [] };
+  const out = { steplen: null, steplenStd: null, steplenN: sl.length, slow: null, slowN: slow.length, headoff: null, headoffStd: null, headoffN: ho.length, excluded: bad.length, notes: [] };
   if (bad.length) out.notes.push(`걸음 간격 이상치가 있는 테스트 ${bad.length}개 제외(${bad.map((r) => r.id ?? '?').join(', ')})`);
   if (sl.length) {
     out.steplen = sl.reduce((a, r) => a + r.steplenNew * r.weight, 0) / sl.reduce((a, r) => a + r.weight, 0);
     out.steplenStd = sl.length > 1 ? pstdev(sl.map((r) => r.steplenNew)) : 0;
+    const add = (k) => slow.reduce((a, r) => a + r[k], 0);
+    if (slow.length) out.slow = Math.max(0, Math.min(1.5, (add('sumSteps') - add('weight') / out.steplen) / add('cut')));
   } else out.notes.push('보폭을 계산할 수 있는 테스트가 없습니다');
   if (ho.length) {
     const v = ho.map((r) => r.headoffNew);
@@ -209,6 +222,7 @@ export function combineTests(results) {
 export function recommendCommands(combined) {
   const cmds = [];
   if (combined.steplen != null) cmds.push(`STEPLEN ${combined.steplen.toFixed(3)}`);
+  if (combined.slow != null) cmds.push(`SLOWSTEP ${combined.slow.toFixed(2)}`);
   if (combined.headoff != null) cmds.push(`HEADOFF ${combined.headoff.toFixed(1)}`);
   return cmds;
 }

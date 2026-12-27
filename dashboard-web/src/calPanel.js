@@ -6,7 +6,7 @@ const MAX_LINES = 400;
 // BLE 쓰기 한 번이 20바이트이고 펌웨어는 나뉜 쓰기를 잇지 않는다: 'TEST BEGIN ' 11 + 이름 + 개행 1 ≤ 20
 const ID_RE = /^[A-Za-z0-9_-]{1,8}$/;
 const BUSY_RE = /^ERR,BUSY,([A-Z]+),([A-Z_]+)/;
-const CAL_ERR_RE = /^ERR,(STEPLEN|HEADOFF|CAL)\b/;
+const CAL_ERR_RE = /^ERR,(STEPLEN|HEADOFF|SLOWSTEP|CAL)\b/;
 
 function loadHistory() {
   try {
@@ -95,10 +95,10 @@ export function createCalPanel({ $, send, warn, onTestBegin, loadLogRuns = async
     const rec = $('calRec');
     rec.classList.toggle('ready', cmds.length > 0);
     rec.textContent = cmds.length
-      ? `${cmds.join('  ·  ')}  (보폭 n=${combined.steplenN}${combined.steplenStd != null ? `, 표준편차 ${combined.steplenStd.toFixed(3)}` : ''}; 헤딩 n=${combined.headoffN}${combined.headoffStd != null ? `, 표준편차 ${combined.headoffStd.toFixed(1)}°` : ''})${combined.excluded ? ` · ${combined.notes[0]}` : ''}`
+      ? `${cmds.join('  ·  ')}  (보폭 n=${combined.steplenN}${combined.steplenStd != null ? `, 표준편차 ${combined.steplenStd.toFixed(3)}` : ''}${combined.slowN ? `; 느린 걸음 n=${combined.slowN}` : ''}; 헤딩 n=${combined.headoffN}${combined.headoffStd != null ? `, 표준편차 ${combined.headoffStd.toFixed(1)}°` : ''})${combined.excluded ? ` · ${combined.notes[0]}` : ''}`
       : `계산된 권장값이 없습니다. ${used.length ? combined.notes.join(' / ') : '테스트를 끝내고 실제 값을 입력하세요.'}`;
     $('calCur').textContent = cal
-      ? `현재 펌웨어 값: 보폭 ${f(cal.steplen, 3, ' m')} · 헤딩 오프셋 ${f(cal.headoff, 1, '°')}`
+      ? `현재 펌웨어 값: 보폭 ${f(cal.steplen, 3, ' m')} · 헤딩 오프셋 ${f(cal.headoff, 1, '°')} · 느린 걸음 축소 ${f(cal.slow, 2)}`
       : '현재 펌웨어 값: 모름 (현재 값 읽기를 누르세요)';
 
     setList($('calHistory'), history.map((h, i) => {

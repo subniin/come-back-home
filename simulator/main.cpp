@@ -103,6 +103,7 @@ static std::vector<Variant> variants(const Inputs& in) {
   room.roomA = true;
   block.block = true;
   Inputs s3 = in;
+  s3.v["slow_ratio"] = in["return_ratio"];  // 보정 때는 돌아올 때 보폭이 더 짧아질 것을 모른다
   s3.v["return_ratio"] = in["s3_return_ratio"];
   s3.v["miss_return"] = in["s3_miss_return"];
   auto cut = [&](Outage o, const char* k) { Cond c = base; c.outage = o; c.outageS = in[k]; return c; };

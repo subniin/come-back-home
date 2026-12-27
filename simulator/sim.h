@@ -337,7 +337,8 @@ class Runner {
   void calibrate() {
     std::vector<cal::Analysis> all;
     Rng r((uint64_t)in_["seed"], run_, 5);
-    for (int i = 0; i < (int)in_["cal_walks"]; i++) {
+    const int normal = (int)in_["cal_walks"], walks = normal + (int)in_["cal_slow_walks"];
+    for (int i = 0; i < walks; i++) {
       Trace t;
       Cond open;
       open.walls = false;
@@ -346,6 +347,8 @@ class Runner {
       w.body_ = Rng(seed, run_, use); w.det_ = Rng(seed, run_, use + 1); w.sens_ = Rng(seed, run_, use + 2);
       w.bias_ = in_["mount_deg"] + in_["session_deg_sd"] * r.n();
       w.w_.b.path = {{0, in_["cal_distance_m"]}};
+      // 느린 시험: 복귀 때의 걸음 시간과 그 빠르기의 보폭으로 걷는다. 이 사람이 실제 복귀 때 얼마나 다르게 걸을지(return_ratio_sd, 장면 3)는 모른다
+      if (i >= normal) { w.slow_ = true; w.stride_ *= in_.v.count("slow_ratio") ? in_["slow_ratio"] : in_["return_ratio"]; }
       cal::Test test = w.testWalk(i);
       all.push_back(cal::analyze(test));
       if (tr_) tr_->tests.push_back(test);
@@ -397,7 +400,7 @@ class Runner {
       h_ += in_["veer_step_sd"] * body_.n();
     }
     if (left_ <= 0) return;
-    double period = returning ? in_["return_period_s"] : in_["entry_period_s"];
+    double period = returning || slow_ ? in_["return_period_s"] : in_["entry_period_s"];
     double d = fmin(left_, len_ * DT / 1000.0 / period);
     bool ok = advance(d, p);  // 내디딘 걸음은 몸을 돌리는 중에도 끝까지 딛는다
     if (ok) left_ -= d;
@@ -438,7 +441,8 @@ class Runner {
     Person man(tr, Rng((uint64_t)in_["seed"], run_, 6));
     k_.onCommand("RETURN", t_);
     event("복귀 시작");
-    if (tr_) for (int i = 0; i < k_.guide().routeLen(); i++) { const GNode& n = k_.graph().node(k_.guide().routeAt(i)); tr_->route.push_back({n.x, n.y}); }
+    if (tr_ && c_.assist) for (int i = 0; i < k_.assist().keyCount(); i++) tr_->route.push_back({k_.assist().keyX(i), k_.assist().keyY(i)});
+    else if (tr_) for (int i = 0; i < k_.guide().routeLen(); i++) { const GNode& n = k_.graph().node(k_.guide().routeAt(i)); tr_->route.push_back({n.x, n.y}); }
     const uint32_t t0 = t_;
     double ax = x_, ay = y_, side = 0;
     uint32_t at = t_, sideAt = 0;
@@ -526,6 +530,7 @@ class Runner {
   uint32_t t_ = 0, outUntil_ = 0, extraAt_ = 0, lastStep_ = 0;
   bool step_ = false, double_ = false;  // 이번 20 ms에 걸음이 끝남, 그 걸음을 벨트가 두 번 셈
   bool reconnect_ = false;
+  bool slow_ = false;  // 느린 걸음 보정 시험
 };
 
 inline Result simulate(const Cond& c, const Inputs& in, uint64_t run, Trace* tr = nullptr) { return Runner(c, in, run, tr).go(); }
