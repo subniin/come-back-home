@@ -83,7 +83,8 @@ inline Inputs noErrors(Inputs in) {
   for (const char* k : {"stride_person_sd", "stride_step_sd", "return_ratio_sd", "veer_step_sd", "miss_entry", "miss_return", "extra_step",
                         "mount_deg", "session_deg_sd", "drift_deg_min_sd", "heading_noise_sd", "react_s", "react_sd", "turn_error_sd"})
     in.v.at(k) = 0;
-  in.v.at("return_ratio") = 1;
+  // 벨트는 느린 걸음을 짧게 센다. 벨트가 아는 대로 걷는 것이 오차 없음이므로 보폭도 같은 비율로 줄인다(stride_mean 과 같은 까닭)
+  in.v.at("return_ratio") = fmax(cfg::STEP_SLOW_MIN_SCALE, fmin(1, cfg::STEP_REF_DT_MS / 1000.0 / in.v.at("return_period_s")));
   in.v.at("recognition") = 1;
   in.v.at("stride_mean") = cfg::STEP_LENGTH_M;
   return in;
@@ -200,6 +201,7 @@ class Person {
 enum class Outage { NONE, STRAIGHT, CORNER };
 struct Cond {
   bool roomA = false, walls = true, grope = true, calibrated = true, snap = true, block = false;
+  bool assist = false;  // 개선 복귀 안내(ASSIST ON)
   double scale = 1, outageS = 0;
   Outage outage = Outage::NONE;
 };
@@ -222,6 +224,7 @@ struct Trace {
   std::vector<Frame> frames;
   std::vector<Line> lines, events;
   std::vector<cal::Test> tests;  // 보정 시험
+  std::vector<Pt> route;         // 벨트가 되짚으려는 노드(벨트가 기록한 위치). 복귀 시작 때의 것
   std::vector<std::pair<Percept, Action>> person;
 };
 
@@ -286,6 +289,7 @@ class Runner {
     k_.begin(onMotor, onLog);
     k_.onCommand("TRACK ON", 0);
     k_.onCommand(c_.snap ? "SNAP ON" : "SNAP OFF", 0);
+    if (c_.assist) k_.onCommand("ASSIST ON", 0);
     if (c_.calibrated) calibrate();
     res_.stepLen = k_.stepLen();
     res_.headOff = k_.headOff();
@@ -434,6 +438,7 @@ class Runner {
     Person man(tr, Rng((uint64_t)in_["seed"], run_, 6));
     k_.onCommand("RETURN", t_);
     event("복귀 시작");
+    if (tr_) for (int i = 0; i < k_.guide().routeLen(); i++) { const GNode& n = k_.graph().node(k_.guide().routeAt(i)); tr_->route.push_back({n.x, n.y}); }
     const uint32_t t0 = t_;
     double ax = x_, ay = y_, side = 0;
     uint32_t at = t_, sideAt = 0;
@@ -483,7 +488,9 @@ class Runner {
     res_.returnWalked = walked_;
     res_.outcome = grade(arrived, res_.dist, in_["success_m"]);
     res_.within = arrived && res_.dist <= in_["within_m"];
-    if (tr_) for (int i = 0; i < 3000 / (int)DT; i++) tick();  // 마지막 진동까지 보여 준다. 사람은 멈춰 있다
+    // 벨트가 끝을 알렸으면 마지막 진동까지 3초 더 보여 준다. 미도착이면 다음 기록 칸에서 멈춘다(채점 뒤의 벨트 알림이 섞이지 않게)
+    const bool told = k_.phase() != Phase::RETURNING;
+    if (tr_) for (int i = 0; i < 3000 / (int)DT && (told || !i || t_ % 200); i++) tick();
   }
 
   /** 마주 보는 벽의 방향. 벽은 모두 축에 나란하므로 몸 방향에서 가장 가까운 축이다 */

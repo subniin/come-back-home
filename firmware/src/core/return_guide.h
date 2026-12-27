@@ -30,6 +30,8 @@ class ReturnGuide {
   int  routeLen() const { return len_; }
   int  routeAt(int i) const { return route_[i]; }
   int  routeIndex() const { return idx_; }
+  const uint8_t* route() const { return route_; }
+  void setRouteIndex(int i) { if (i > idx_ && i <= len_) { idx_ = i; lastPassed_ = route_[i - 1]; } }  // ASSIST가 지나온 만큼 맞춤
   float remainingM(float x, float y) const;
 
  private:

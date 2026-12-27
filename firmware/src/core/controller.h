@@ -11,6 +11,7 @@
 #include "haptic.h"
 #include "path_graph.h"
 #include "pdr_selftest.h"  // LogFn
+#include "return_assist.h"
 #include "return_guide.h"
 
 namespace chh {
@@ -45,6 +46,7 @@ class Controller {
   // ---- 상태 조회 ----
   Phase    phase() const { return phase_; }
   EnvMode  envMode() const { return env_; }
+  bool     assistOn() const { return assistOn_; }
   int      snapCount() const { return snapCount_; }
   uint32_t missions() const { return missions_; }        // START/TEST BEGIN마다 1 증가 (main.cpp가 걸음 헤딩 평균을 비우는 신호)
   bool     testOn() const { return testOn_; }
@@ -73,11 +75,16 @@ class Controller {
   void calChanged();
   void reportHeading(uint32_t now);
   bool calBusy(const char* cmd, bool testBegin);
+  void assistEvent(ReturnAssist::Event e, uint32_t now);
+  bool silent(uint32_t now) const { return now - lastImuMs_ >= cfg::COAST_AFTER_MS; }  // 센서가 끊김. 이어 세는 중인지와 무관하다
+  void coast(uint32_t now);
+  float remainingM() const { return assistOn_ ? assist_.remainingM(x_, y_) : guide_.remainingM(x_, y_); }
 
   HapticBelt   belt_;
   PathGraph    graph_;
   PathRecorder rec_;
   ReturnGuide  guide_;
+  ReturnAssist assist_;
   LogFn        log_ = nullptr;
 
   Phase   phase_ = Phase::IDLE;
@@ -93,6 +100,9 @@ class Controller {
   bool track_ = false;
   bool motorTest_ = false;
   bool snapOn_ = true;      // 모퉁이 자동 맞춤(누적 오차 보정) 켜기/끄기 — SNAP ON/OFF
+  bool assistOn_ = cfg::ASSIST_DEFAULT_ON;  // 개선 복귀 안내 — ASSIST ON/OFF (복귀 중에는 바꿀 수 없음)
+  uint32_t lastImuMs_ = 0, stepGapMs_ = 0, coastMs_ = 0;  // 추측 항법
+  bool coasting_ = false;
   float stepLen_ = cfg::STEP_LENGTH_M;  // 런타임 보폭 (STEPLEN)
   float headOff_ = 0;                   // 헤딩 오프셋(도) (HEADOFF) - 센서 입력 지점에서 한 번만 더함
   CalSaveFn calSave_ = nullptr;
@@ -104,7 +114,7 @@ class Controller {
   char  testId_[32] = {0};
   int   steps_ = 0;                     // 미션 시작 후 걸음 수
   float distM_ = 0;                     // 걸음 누적 이동거리 (걸음마다 당시 보폭 합)
-  uint32_t lastStepMs_ = 0;             // 직전 걸음 시각 (느린 걸음 보폭 축소용)
+  uint32_t lastStepMs_ = 0;             // 직전 걸음 시각 (느린 걸음 보폭 축소, 추측 항법)
   float    lastStepScale_ = 1.0f;       // 직전 걸음 보폭 비율 (1걸음 누락 시 1.0으로 튀는 것 방지)
   int  snapCount_ = 0;  // DIR 시험 중: 복귀 안내가 진동을 덮어쓰지 않도록 잠시 멈춤 (OFF로 해제)
 };

@@ -79,6 +79,7 @@ IMU <accG> <headDeg>
 | `OFF` | 모터 시험 종료. 복귀 중이면 다음 갱신 때 안내가 다시 나옴 |
 | `GRAD ON` / `GRAD OFF` / `GRAD WEAK 0~255` / `GRAD` | 방향 진동 세기 차등. 기본은 꺼짐(기존 ON/OFF). 켜면 DIRECTION이 목표 강하게 + 양옆(±45°) 약하게. `WEAK`는 약한 세기(듀티)로 재부팅하면 `config.h` 값. 설계는 `haptic_gradient_design.md` |
 | `SNAP ON` / `SNAP OFF` | 복귀 중 모퉁이 자동 맞춤. 기본은 켜짐 |
+| `ASSIST ON` / `ASSIST OFF` | 개선 복귀 안내(막힘 추론, 구간 따라가기, 끊김 동안 이어 세기). 기본은 꺼짐. 복귀 중에는 거절한다(`ERR,BUSY,ASSIST,RETURNING`). 켜면 `SNAP`은 쓰지 않는다. 사람으로 시험하기 전이다 |
 | `SIM STEP <heading> [n]` | 센서 없이 n걸음. n 기본 1 |
 | `SIM HEAD <h>` | 헤딩만 바꿈 |
 | `SELFTEST` / `SELFTEST 1~4` / `SELFTEST NOISE <deg>` | 내장 시나리오. 현재 미션에 영향 없음 |
@@ -113,7 +114,7 @@ IMU <accG> <headDeg>
 - 대시보드 개발자 메뉴: `AUTO`, `OFF`, `STATUS`, `DIR 0`~`DIR 7`
 - 대시보드 실내/실외 토글: `ENV IN`, `ENV OUT`
 
-대시보드의 `ENV IN` / `ENV OUT` / `AUTO`는 현재 펌웨어가 받지 않는다. 실내외 전환은 허리 스위치 3번(GPIO 21) 또는 BOOT 버튼 길게 누르기로만 된다. 전환되면 `ENV,INDOOR` 또는 `ENV,OUTDOOR`가 나온다. 모드 값만 바뀌고, 안내는 두 모드 모두 PDR 되짚기다.
+대시보드의 `ENV IN` / `ENV OUT` / `AUTO`는 현재 펌웨어가 받지 않는다. 실내외 전환은 BOOT 버튼 길게 누르기로만 된다(허리 스위치 3번은 임시로 꺼 둠). 전환되면 `ENV,INDOOR` 또는 `ENV,OUTDOOR`가 나온다. 모드 값만 바뀌고, 안내는 두 모드 모두 PDR 되짚기다.
 
 웹 대시보드(`dashboard-web/`)는 `START`, `RETURN`, `CANCEL`, `BLOCK`, `DIR 0`~`DIR 7`, `OFF`, `SIM STEP`, `SIM HEAD`, 연결 직후 `TRACK ON`, 보정 패널의 `TEST BEGIN`/`TEST END`/`STEPLEN`/`HEADOFF`/`CAL`/`CAL RESET`을 보낸다. `ENV`/`AUTO`는 보내지 않는다.
 
@@ -124,7 +125,7 @@ IMU <accG> <headDeg>
 1. 테스트 이름을 넣고 **보정 테스트 시작** → 직선으로 걷는다(출발점이 원점, x 동쪽, y 북쪽, 헤딩 0=북 시계 방향) → **보정 테스트 종료**.
 2. 실제 걸은 거리(m)를 넣는다. 직선이면 실제 종점 x·y 또는 실제 진행 방향(°)도 넣는다. 직선이 아니면 경로를 "직선 아님"으로 둔다(헤딩 권장값 없음).
 3. 결과 표: 거리 오차 %, 종점 오차 m, 헤딩 평균·표준편차·오프셋 오차, 걸음 간격 이상치. 입력이 모자라면 값 대신 이유가 나온다.
-4. 권장값: `steplen_new = 실제 거리 ÷ 검출 걸음 수(TESTSUM steps)`(보폭이 일정하면 `적용 보폭 × 실제 거리 ÷ 측정 거리`와 같고, 테스트 중 보폭이 바뀌어도 맞다), `headoff_new = 적용 오프셋 + (실제 방향 − STEP 헤딩 원형 평균)`. STEP 헤딩 원형 표준편차가 15°를 넘으면 `HEADOFF`를 권장하지 않는다. **적용**을 누르면 `STEPLEN`, `HEADOFF`, `CAL`을 차례로 보낸다. 벨트가 `IDLE`이 아니라 `ERR,BUSY`로 거절하면 패널 상태와 알림에 이유와 할 일이 나온다. `TEST END` 직후에는 `IDLE`이라 바로 적용된다. `PHASE,IDLE`이 오면 대시보드 지도 경로는 비워지고, 테스트 결과는 보정 패널에 남는다. **CAL RESET**은 기본값으로 되돌린다.
+4. 권장값: `steplen_new = 실제 거리 ÷ 걸음 수`(걸음 수는 TESTSUM `steps`. 느린 걸음을 줄여 세어 `dist ÷ steplen`이 `steps`보다 반 걸음 넘게 작으면 `dist ÷ steplen`을 쓴다), `headoff_new = 적용 오프셋 + (실제 방향 − STEP 헤딩 원형 평균)`. STEP 헤딩 원형 표준편차가 15°를 넘으면 `HEADOFF`를 권장하지 않는다. **적용**을 누르면 `STEPLEN`, `HEADOFF`, `CAL`을 차례로 보낸다. 벨트가 `IDLE`이 아니라 `ERR,BUSY`로 거절하면 패널 상태와 알림에 이유와 할 일이 나온다. `TEST END` 직후에는 `IDLE`이라 바로 적용된다. `PHASE,IDLE`이 오면 대시보드 지도 경로는 비워지고, 테스트 결과는 보정 패널에 남는다. **CAL RESET**은 기본값으로 되돌린다.
 5. **이력에 저장**하면 브라우저 `localStorage`(`cbh.calibration.history.v1`, 최대 30개)에 남는다. 체크한 테스트는 합산해(보폭은 거리 가중 평균, 헤딩은 원형 평균, 표준편차 함께) 권장값을 만든다. 걸음 간격 이상치가 있는 테스트는 합산에서 빼고 그 사실을 권장값 옆에 적는다. **JSON 복사**로 내보낸다(다운로드 없음).
 
 `HEADOFF`의 의미: 폰 센싱 앱은 켤 때마다 약 2초 동안 자북에 다시 맞추므로, 헤딩 오차는 앱 세션마다 달라진다. 센싱 앱을 다시 켰으면 `HEADOFF`를 다시 잰다. 상수 오프셋은 기록과 복귀에 똑같이 들어가 되짚기 안내에서는 상쇄되므로, `HEADOFF`는 주로 화면·지도 방향 맞춤용이다. 자이로 드리프트(시간에 따라 변하는 헤딩 오차)는 보정하지 않는다(알려진 한계).
@@ -153,6 +154,9 @@ Android 대시보드가 파싱하는 줄은 `STEP`, `GUIDE`, `PHASE`다. 웹 대
 | 헤딩 | `HEAD,<deg>` | `TRACK ON`일 때 순간 헤딩(`HEADOFF` 포함, 0~360, 소수 1자리). 최대 20Hz(50 ms 간격), 직전 보고보다 1° 이상 바뀌었거나 1초가 지났을 때만. 최대 11바이트(`HEAD,359.9`) |
 | 맞춤 | `SNAP,node=<id>,shift=(dx,dy),<m>m` | 모퉁이 맞춤이 일어났을 때 |
 | 맞춤 | `SNAP,ON` / `SNAP,OFF` | `SNAP` 명령 |
+| 개선 안내 | `ASSIST,ON` / `ASSIST,OFF` | `ASSIST` 명령 |
+| 개선 안내 | `ASSIST,<CORNER\|PROBE\|FOUND>,wp=<id>` | 모퉁이에 닿았다고 봄 / 앞이 막혔다고 보고 옆으로 옮김 / 길을 다시 찾음 |
+| 개선 안내 | `COAST,<BEGIN\|END>,<x>,<y>` | 복귀 중 센서가 0.4초 넘게 끊겨 위치를 이어 세기 시작함 / 센서가 돌아옴 |
 | 추적 | `TRACK,ON` / `TRACK,OFF` | `TRACK` 명령 |
 | 테스트 | `TESTLOG,BEGIN,<id>,<ms>` / `TESTLOG,END,<id>,<ms>` | `TEST BEGIN` / `TEST END` |
 | 테스트 | `TESTLOG,END,<id>,<ms>,ABORTED` | 테스트 중 `START`·`TEST BEGIN`·BOOT 짧게. `TESTSUM` 없음 |
@@ -185,6 +189,7 @@ Android 대시보드가 파싱하는 줄은 `STEP`, `GUIDE`, `PHASE`다. 웹 대
 | 입력 | 핀 | 동작 |
 |---|---|---|
 | 모터 0~7 | `{27, 23, 25, 14, 32, 33, 26, 13}` | 정면부터 시계방향. 핀에 확인용 LED가 같이 연결된다는 주석이 있다 |
+| 스위치 1~4 | | **2026-12-27부터 임시로 꺼 둠**(`main.cpp`에서 호출 안 함, `SW` 줄도 안 나옴). 아래는 켰을 때의 동작 |
 | 스위치 1 | GPIO 18 | `START` |
 | 스위치 2 | GPIO 19 | `RETURN` |
 | 스위치 3 | GPIO 21 | 실내↔실외 전환 |
@@ -218,3 +223,4 @@ GPS는 BLE로 보내지 않는다.
 | v1.3 | 2026-12-21 | PR #11: `TEST BEGIN/END`, `TESTLOG`/`TESTSUM`, `STEPLEN`, `HEADOFF`, `CAL`(NVS 저장). PR #12: 새 웹 대시보드에 보정 패널 이식 |
 | v1.4 | 2026-12-21 | PR #13: 보정값 변경은 `IDLE`에서만(`ERR,BUSY`), `TEST END` 후 `IDLE`, 테스트 중 `START`·BOOT 짧게는 `TESTLOG,END,..,ABORTED`(BOOT는 `IDLE`로), 테스트 중 `RETURN` 거절, 미션 시작 때 걸음 헤딩 평균 초기화, `TEST BEGIN`이 `TRACK ON`, NVS 저장 실패·부팅 값 검증, `IMU` nan/inf 무시, 테스트 id 8자(BLE 20바이트), 보폭 권장식 `실제 거리 ÷ 걸음 수`, 헤딩 표준편차·걸음 간격 이상치 게이트 |
 | v1.5 | 2026-12-21 | 실시간 헤딩 `HEAD,<deg>` 추가(대시보드 화살표용, 없으면 대시보드는 `STEP` 헤딩 사용). 복귀 중 `IMU` 헤딩이 오면 안내를 바로 다시 계산(100 ms 타이머는 그대로 둠). 걸음은 안내용 헤딩을 바꾸지 않음 |
+| v1.6 | 2026-12-27 | PR #24: 느린 걸음 보폭 축소(`STEP`의 x/y와 `TESTSUM`의 `dist`에 반영, 줄 형식은 그대로), 걸음 검출 기준 완화, 보폭 권장식이 줄여 센 걸음을 반영, 허리 스위치 임시 비활성화 |

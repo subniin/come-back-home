@@ -145,8 +145,9 @@ export function analyzeTest(input) {
   } else {
     r.trueDistance = trueDistanceM;
     if (ok(sum.dist) && sum.dist > 0) r.distErrPct = ((sum.dist - trueDistanceM) / trueDistanceM) * 100;
-    // 실제 거리 ÷ 검출 걸음 수. 보폭이 일정하면 적용보폭 × 실제/측정과 같고, 테스트 중 보폭이 바뀌어도 맞다
-    const v = trueDistanceM / sum.steps;
+    // 실제 거리 ÷ 걸음 수. 벨트는 느린 걸음을 짧게 세므로(dist) 그만큼 뺀 걸음 수로 나눈다. 반 걸음 안의 차이는 반올림으로 본다
+    const full = sum.steplen > 0 && sum.dist > 0 ? sum.dist / sum.steplen : sum.steps;
+    const v = trueDistanceM / (sum.steps - full >= 0.5 ? full : sum.steps);
     if (v < STEPLEN_MIN || v > STEPLEN_MAX) {
       r.notes.push(`계산된 보폭 ${v.toFixed(3)} m가 펌웨어 허용 범위(${STEPLEN_MIN}~${STEPLEN_MAX}) 밖입니다: 입력을 확인하세요`);
     } else {
@@ -223,6 +224,14 @@ function checkGapOutliers(steps) {
   };
 }
 
+/** STEP 좌표로 센 기본 보폭 걸음 수. 첫 걸음은 1로 보고, 좌표 반올림(1 cm)과 모퉁이 맞춤(SNAP)으로 길어진 걸음도 1로 본다 */
+function fullStepsFromXY(steps, steplen) {
+  return steps.slice(1).reduce((n, s, i) => {
+    const k = Math.hypot(s.x - steps[i].x, s.y - steps[i].y) / steplen;
+    return n + (k > 0.98 ? 1 : k);
+  }, 1);
+}
+
 /**
  * 테스트 로그 한 건({ run, entries })을 보정 분석 결과로 바꾼다.
  * TESTSUM이 있으면 기존 analyzeTest를 그대로 쓰고, 없으면 STEP·CAL·info.distanceM으로 보폭을 계산한다.
@@ -262,11 +271,13 @@ export function analyzeLogRun(run, entries = []) {
     if (steps.length === 0) {
       result.notes.push('STEP 줄 없음: 보폭을 계산할 수 없습니다');
     } else {
+      let full = steps.length;
       if (calLine && Number.isFinite(calLine.steplen) && calLine.steplen > 0) {
-        result.measuredDist = steps.length * calLine.steplen;
+        full = fullStepsFromXY(steps, calLine.steplen);
+        result.measuredDist = full * calLine.steplen;
         result.distErrPct = ((result.measuredDist - trueDistanceM) / trueDistanceM) * 100;
       }
-      const v = trueDistanceM / steps.length;
+      const v = trueDistanceM / full;
       if (v < STEPLEN_MIN || v > STEPLEN_MAX) {
         result.notes.push(`계산된 보폭 ${v.toFixed(3)} m가 허용 범위(${STEPLEN_MIN}~${STEPLEN_MAX}) 밖입니다`);
       } else {

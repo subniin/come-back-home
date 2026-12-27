@@ -66,6 +66,7 @@ void Controller::reportHaptic(uint32_t now) {
 
 // =============================== 루프 ===============================
 void Controller::tick(uint32_t now) {
+  if (assistOn_ && phase_ == Phase::RETURNING) coast(now);
   if (phase_ == Phase::RETURNING && now - lastGuideMs_ >= cfg::GUIDE_UPDATE_MS) updateGuidance(now);
   belt_.tick(now);
   reportHaptic(now);
@@ -75,6 +76,8 @@ void Controller::tick(uint32_t now) {
 // 순간 헤딩(IMU마다): 안내용 heading_ 갱신 → 복귀 중이면 곧바로 안내 재계산 + HEAD 보고(대시보드 화살표)
 void Controller::onHeading(float h, uint32_t now) {
   heading_ = wrap360(h + headOff_);
+  lastImuMs_ = now;
+  if (coasting_) { coasting_ = false; logf("COAST,END,%.2f,%.2f", x_, y_); }
   if (phase_ == Phase::RETURNING) updateGuidance(now);  // 100ms 타이머를 기다리지 않음. 섹터 히스테리시스는 그대로
   reportHeading(now);
 }
@@ -106,10 +109,12 @@ void Controller::onStep(float h, uint32_t now) {
       scale = lastStepScale_;  // 느린 걸음 1회 누락 시 최대 보폭(1.0)으로 튀지 않게 직전 비율 유지
     }
   }
+  if (now - lastStepMs_ <= cfg::STEP_HEADING_GAP_MS) stepGapMs_ = stepGapMs_ ? (stepGapMs_ * 3 + (now - lastStepMs_)) / 4 : now - lastStepMs_;
   lastStepMs_ = now;
   lastStepScale_ = scale;
   float stepM = stepLen_ * scale;
   float px = x_, py = y_;
+  const bool assist = assistOn_ && phase_ == Phase::RETURNING;
   x_ += stepM * sinf(sh * DEG2RAD);
   y_ += stepM * cosf(sh * DEG2RAD);
   steps_++;
@@ -119,12 +124,13 @@ void Controller::onStep(float h, uint32_t now) {
     rec_.onStep(px, py, x_, y_, sh);
     if (rec_.full()) logf("WARN,graph full - 노드/간선 한도 초과");
   }
+  if (assist) assistEvent(assist_.onStep(stepM, heading_, x_, y_, now), now);
   if (track_) logf("STEP,%lu,%.2f,%.2f,%.1f", (unsigned long)now, x_, y_, sh);
   if (phase_ == Phase::RETURNING) {
     // 누적 오차 보정: 실제로 꺾은 지점이 기록된 모퉁이 근처면 위치를 그 모퉁이 기준으로 맞춤
     float dx = 0, dy = 0;
     int node = -1;
-    if (guide_.cornerSnap(px, py, sh, dx, dy, node) && snapOn_) {
+    if (!assist && guide_.cornerSnap(px, py, sh, dx, dy, node) && snapOn_) {
       x_ += dx;
       y_ += dy;
       snapCount_++;
@@ -158,6 +164,8 @@ void Controller::startReturn(uint32_t now) {
   phase_ = Phase::RETURNING;
   snapCount_ = 0;
   ReturnGuide::Status st = guide_.begin(&graph_, rec_, heading_);  // 지나온 노드 순서를 역순으로
+  assist_.begin(graph_, guide_.route(), guide_.routeLen(), now);
+  coasting_ = false;
   logf("PHASE,RETURNING,retrace=%d nodes,dist=%.1fm", guide_.routeLen(), guide_.remainingM(x_, y_));
   if (st == ReturnGuide::Status::NO_ROUTE) { finish(Phase::NO_ROUTE); return; }
   updateGuidance(now);
@@ -187,7 +195,7 @@ void Controller::finish(Phase p) {
 
 void Controller::setGuideDir(uint8_t d) {
   if (motorTest_) return;  // 모터 시험 중에는 안내 진동을 내보내지 않음
-  if (d != guideDir_) logf("GUIDE,dir=%u,wp=%d,remain=%.1fm", d, guide_.nextWaypoint(), guide_.remainingM(x_, y_));
+  if (d != guideDir_) logf("GUIDE,dir=%u,wp=%d,remain=%.1fm", d, guide_.nextWaypoint(), remainingM());
   guideDir_ = d;
   belt_.setBackground(Signal::DIRECTION, d);
 }
@@ -195,11 +203,46 @@ void Controller::setGuideDir(uint8_t d) {
 void Controller::updateGuidance(uint32_t now) {
   lastGuideMs_ = now;
   if (phase_ != Phase::RETURNING) return;
+  if (assistOn_) {
+    assistEvent(assist_.update(heading_, x_, y_, now, silent(now)), now);
+    if (phase_ == Phase::RETURNING) setGuideDir(assist_.dir());
+    return;
+  }
   uint8_t dir = 0;
   ReturnGuide::Status st = guide_.update(x_, y_, heading_, dir);
   if (st == ReturnGuide::Status::ARRIVED)       finish(Phase::ARRIVED);
   else if (st == ReturnGuide::Status::NO_ROUTE) finish(Phase::NO_ROUTE);
   else                                          setGuideDir(dir);
+}
+
+void Controller::assistEvent(ReturnAssist::Event e, uint32_t now) {
+  using E = ReturnAssist::Event;
+  guide_.setRouteIndex(assist_.routeIndex());
+  if (e == E::CORNER || e == E::PROBE || e == E::FOUND)
+    logf("ASSIST,%s,wp=%d", e == E::CORNER ? "CORNER" : e == E::PROBE ? "PROBE" : "FOUND", guide_.nextWaypoint());
+  if (e == E::ARRIVED && !silent(now)) finish(Phase::ARRIVED);  // 센서가 끊긴 동안 센 걸음만으로는 도착이라고 하지 않는다
+  if (e == E::LOST) handleBlocked("search");
+}
+
+// 추측 항법: 걷던 중에 센서(폰)가 끊기면 사람은 마지막 진동을 따라 계속 걷는다고 보고, 직전 걸음 속도로 위치를 이어 센다.
+// "앞"이 울리는 동안만 센다. STEP은 보고하지 않는다
+void Controller::coast(uint32_t now) {
+  if (!coasting_) {
+    if (!lastImuMs_ || !silent(now) || !stepGapMs_ || lastImuMs_ - lastStepMs_ > cfg::STEP_HEADING_GAP_MS) return;
+    coasting_ = true;
+    coastMs_ = lastStepMs_ + stepGapMs_;
+    logf("COAST,BEGIN,%.2f,%.2f", x_, y_);
+  }
+  // 출발점 바로 앞에서 멈춘다: 도착은 센서가 돌아온 뒤 실제 걸음이나 멈춤으로만 정한다
+  while (now >= coastMs_ && remainingM() > cfg::ASSIST_FINISH_M + 2 * stepLen_ && now - lastImuMs_ <= cfg::COAST_MAX_MS && phase_ == Phase::RETURNING) {
+    if (guideDir_ != 0) return;  // 꺾을 자리: 제대로 돌았는지 알 수 없으므로 위치를 더 옮기지 않고 센서를 기다린다
+    coastMs_ += stepGapMs_;
+    const float m = stepLen_ * lastStepScale_;  // 끊기기 직전 걸음과 같은 보폭
+    x_ += m * sinf(heading_ * DEG2RAD);
+    y_ += m * cosf(heading_ * DEG2RAD);
+    assistEvent(assist_.onStep(m, heading_, x_, y_, now), now);
+    updateGuidance(now);
+  }
 }
 
 void Controller::handleBlocked(const char* why) {
@@ -271,6 +314,7 @@ void Controller::onCommand(const char* line, uint32_t now) {
     logf("SELFTEST [1-%d] | SELFTEST NOISE deg   (PDR 백트래킹 알고리즘 자가 테스트)", pdrSelfTestCount());
     logf("DIR 0-7 | OFF   (모터 배선 시험: 지정한 방향 모터 진동 / 전체 끄기)");
     logf("SNAP ON/OFF   (복귀 중 모퉁이 자동 맞춤 = 누적 오차 보정)");
+    logf("ASSIST ON/OFF   (개선 복귀 안내: 막힘 추론, 구간 따라가기. 기본 꺼짐)");
     logf("GRAD ON/OFF | GRAD WEAK 0-255   (방향 진동 세기 차등: 목표 강하게, 양옆 약하게)");
     logf("TEST BEGIN <id> | TEST END   (테스트 로그: 기록 초기화 + TESTLOG/TESTSUM)");
     logf("STEPLEN <m> | HEADOFF <deg> | CAL | CAL RESET   (보폭/헤딩 보정, 재부팅 후 유지)");
@@ -360,6 +404,12 @@ void Controller::onCommand(const char* line, uint32_t now) {
   }
   // ---- 로그 ----
   else if (eq(c, "SNAP") && n >= 2) { snapOn_ = eq(tok[1], "ON"); logf("SNAP,%s", snapOn_ ? "ON" : "OFF"); }
+  else if (eq(c, "ASSIST") && n >= 2) {
+    if (phase_ == Phase::RETURNING) { logf("ERR,BUSY,ASSIST,RETURNING"); return; }
+    if (!eq(tok[1], "ON") && !eq(tok[1], "OFF")) { logf("ERR,ASSIST ON|OFF"); return; }
+    assistOn_ = eq(tok[1], "ON");
+    logf("ASSIST,%s", assistOn_ ? "ON" : "OFF");
+  }
   else if (eq(c, "STATUS")) status();
   else if (eq(c, "DUMP"))   dump();
   else if (eq(c, "TRACK") && n >= 2) {
