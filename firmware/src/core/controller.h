@@ -104,6 +104,8 @@ class Controller {
   char  testId_[32] = {0};
   int   steps_ = 0;                     // 미션 시작 후 걸음 수
   float distM_ = 0;                     // 걸음 누적 이동거리 (걸음마다 당시 보폭 합)
+  uint32_t lastStepMs_ = 0;             // 직전 걸음 시각 (느린 걸음 보폭 축소용)
+  float    lastStepScale_ = 1.0f;       // 직전 걸음 보폭 비율 (1걸음 누락 시 1.0으로 튀는 것 방지)
   int  snapCount_ = 0;  // DIR 시험 중: 복귀 안내가 진동을 덮어쓰지 않도록 잠시 멈춤 (OFF로 해제)
 };
 

@@ -304,7 +304,7 @@ void loop() {
   }
   // 3) 버튼
   handleButton(now);
-  handleSwitches(now);
+  // handleSwitches(now);  // 임시 비활성화: 스위치 1번(GPIO 18) 오작동/채터링으로 경로가 초기화되는 문제 방지
 
   // 4) 상태 갱신 + 진동 출력
   ctrl.tick(now);
