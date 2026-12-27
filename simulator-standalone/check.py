@@ -1,7 +1,8 @@
 """단독 사이트 점검(창 없이). 먼저 build.mjs를 돌린다. 사이트는 이 파일을 쓰지 않는다.
 
-python simulator-standalone/check.py <출력 폴더>
-dist를 루트(/)로 열어 장면 5개와 조건 8개, 시점, 안내, 시험, 재생, 속도를 눌러 보고 화면 숫자를 결과 파일과 비교한다.
+python simulator-standalone/check.py <출력 폴더> [주소]
+주소가 없으면 dist를 루트(/)로 연다. 주소를 주면(배포된 /sim/ 등) 그것을 열고 숫자는 dist와 비교한다.
+ 장면 5개와 조건 8개, 시점, 안내, 시험, 재생, 속도를 눌러 보고 화면 숫자를 결과 파일과 비교한다.
 1920x1080, 1280x800, 1280x720에서 스크롤과 잘림, 휴대폰에서 가로 넘침을 재고, 빠진 파일, 콘솔 오류, 외부 요청을 찾는다.
 """
 import asyncio, functools, http.server, json, socketserver, sys, threading
@@ -17,7 +18,8 @@ class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
 socketserver.ThreadingTCPServer.daemon_threads = True; socketserver.ThreadingTCPServer.request_queue_size = 128
 srv = socketserver.ThreadingTCPServer(('127.0.0.1', 0), functools.partial(H, directory=str(ROOT)))
-URL = f'http://127.0.0.1:{srv.server_address[1]}/'
+URL = sys.argv[2] if len(sys.argv) > 2 else f'http://127.0.0.1:{srv.server_address[1]}/'
+ORIGIN = '/'.join(URL.split('/')[:3]) + '/'
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 bad = []
 
@@ -45,7 +47,7 @@ async def size(b, w, h):
     say = lambda s: bad.append(f'{at} {s}')
     g.on('console', lambda m: say(f'console {m.text[:200]}') if m.type in ('error', 'warning') and 'GPU stall' not in m.text else None)
     g.on('pageerror', lambda e: say(f'pageerror {str(e)[:200]}'))
-    g.on('request', lambda r: say(f'외부 요청 {r.url}') if not r.url.startswith((URL, 'data:', 'blob:')) else None)
+    g.on('request', lambda r: say(f'외부 요청 {r.url}') if not r.url.startswith((ORIGIN, 'data:', 'blob:')) else None)
     g.on('response', lambda r: say(f'{r.status} {r.url}') if r.status >= 400 else None)
     await g.goto(URL)
     await g.wait_for_function('window.__sim?.run && window.__sim.building && window.__sim.belt.state.status === "ok"', timeout=30000)
