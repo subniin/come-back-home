@@ -17,9 +17,10 @@ MEASURE = """async (sec) => { const t = []; await new Promise((res) => { const f
 async def run(p, w, h, contrast, present):
     b = await p.chromium.launch(channel='chrome', headless=False, args=['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--window-position=-3000,0', f'--window-size={w},{h}'])
     ctx = await b.new_context(viewport={'width': w, 'height': h}, contrast=contrast)
+    await ctx.add_init_script(path=str(Path(__file__).with_name('fake_belt.js')))
     g = await ctx.new_page(); await g.goto(URL)
     await g.wait_for_function('window.__cbh && window.__cbh.belt.state.status === "ok"', timeout=20000)
-    await g.click('#btnSim')
+    await g.click('#btnConnect'); await g.wait_for_function('window.__cbh.snapshot().connected')
     await g.evaluate("""async () => { const c = window.__cbh; c.send('START'); await new Promise(r => setTimeout(r, 300));
       for (const h of [0, 0, 90, 90, 0]) { c.send('SIM STEP ' + h + ' 2'); await new Promise(r => setTimeout(r, 100)); } c.send('RETURN'); }""")
     if present: await g.click('#btnPresent')

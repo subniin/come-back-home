@@ -62,8 +62,8 @@ GPS는 센싱 앱이 CSV에만 남기고 BLE로는 보내지 않는다. 실내�
 
 발표용 웹 대시보드는 `dashboard-web/`에 있다. 저장소 루트에서
 `python -m http.server 8000`을 실행한 뒤 Chrome/Edge로
-`http://localhost:8000/dashboard-web/`를 연다. 보드 없이 화면을 보려면 **시뮬레이션**을
-누른다. 빨간 점등은 벨트가 보낸 `HAP` 마스크만 쓰며, GPIO 출력 보고이지 실제 진동의
+`http://localhost:8000/dashboard-web/`를 연다. 보드 없이 복귀 과정을 보려면
+[복귀 시뮬레이터](dashboard-web/simulator.html)를 연다. 빨간 점등은 벨트가 보낸 `HAP` 마스크만 쓰며, GPIO 출력 보고이지 실제 진동의
 증거는 아니다. iOS Safari는 Web Bluetooth가 없어 Bluefy 같은 브라우저가 필요하고,
 폰에서 열려면 HTTPS가 필요하다.
 

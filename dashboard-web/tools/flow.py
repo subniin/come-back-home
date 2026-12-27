@@ -25,6 +25,7 @@ SNAP = "() => { const s = window.__cbh.snapshot(); return { phase: s.phase, badg
 
 async def page(b, w, h, touch=False, dpr=1, font=None):
     ctx = await b.new_context(viewport={'width': w, 'height': h}, device_scale_factor=dpr, has_touch=touch, accept_downloads=True)
+    await ctx.add_init_script(path=str(Path(__file__).with_name('fake_belt.js')))
     g = await ctx.new_page()
     errs = []
     g.on('console', lambda m: errs.append(m.text[:200]) if m.type == 'error' else None)
@@ -42,7 +43,7 @@ async def until(g, js, t=8000):
 
 async def dirs(b, w, h, dpr):
     ctx, g, errs = await page(b, w, h, touch=w < 900, dpr=dpr)
-    await g.click('#btnSim')
+    await g.click('#btnConnect'); await g.wait_for_function('window.__cbh.snapshot().connected')
     for k in range(8):
         await g.evaluate(f"window.__cbh.send('DIR {k}')")
         await g.evaluate('window.scrollTo(0,0)')
@@ -58,7 +59,7 @@ async def dirs(b, w, h, dpr):
 
 async def scenario(b):
     ctx, g, errs = await page(b, 1920, 1080)
-    await g.click('#btnSim')
+    await g.click('#btnConnect'); await g.wait_for_function('window.__cbh.snapshot().connected')
     send = lambda c: g.evaluate(f"window.__cbh.send('{c}')")
     await send('START'); await until(g, 'window.__cbh.snapshot().phase === "RECORDING"'); log('시작 ->', await g.evaluate(SNAP))
     for hd in (0, 0, 90, 90, 0):
@@ -96,7 +97,7 @@ async def narrow(b):
     # 좁은 폭에서도 큰 화면을 켜고 끌 수 있는지, 끄면 원래대로 돌아오는지
     for w, h in ((360, 640), (320, 720), (195, 422), (422, 195)):
         ctx, g, errs = await page(b, w, h, touch=True, dpr=2)
-        await g.click('#btnSim')
+        await g.click('#btnConnect'); await g.wait_for_function('window.__cbh.snapshot().connected')
         vis = await g.is_visible('#btnPresent')
         await g.click('#btnPresent'); on = await g.evaluate("document.documentElement.classList.contains('present')")
         await g.screenshot(path=str(OUT / f'present-{w}x{h}.png'))
@@ -112,7 +113,7 @@ async def narrow(b):
 async def bigfont(b):
     for w, h in ((390, 844), (1280, 720), (320, 720), (844, 390), (1920, 1080)):
         ctx, g, errs = await page(b, w, h, touch=w < 900, dpr=2 if w < 900 else 1, font=24)
-        await g.click('#btnSim')
+        await g.click('#btnConnect'); await g.wait_for_function('window.__cbh.snapshot().connected')
         r = await g.evaluate("""() => { const q = (s) => document.querySelector(s).getBoundingClientRect(); const bad = [];
           for (const b of document.querySelectorAll('button')) { const r = b.getBoundingClientRect(); if (r.width && r.height > parseFloat(getComputedStyle(b).fontSize) * 3.2) bad.push('wrapped ' + b.textContent); }
           for (const e of document.querySelectorAll('h1,p,dd,dt,.badge,.motor-list li,.chip,.dir')) { if (e.closest('details:not([open])')) continue; const r = e.getBoundingClientRect(); if (r.width && (r.right > innerWidth + 1 || r.left < -1)) bad.push('off ' + e.textContent.slice(0, 15)); }
