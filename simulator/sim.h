@@ -487,7 +487,9 @@ class Runner {
     res_.returnWalked = walked_;
     res_.outcome = grade(arrived, res_.dist, in_["success_m"]);
     res_.within = arrived && res_.dist <= in_["within_m"];
-    if (tr_) for (int i = 0; i < 3000 / (int)DT; i++) tick();  // 마지막 진동까지 보여 준다. 사람은 멈춰 있다
+    // 벨트가 끝을 알렸으면 마지막 진동까지 3초 더 보여 준다. 미도착이면 다음 기록 칸에서 멈춘다(채점 뒤의 벨트 알림이 섞이지 않게)
+    const bool told = k_.phase() != Phase::RETURNING;
+    if (tr_) for (int i = 0; i < 3000 / (int)DT && (told || !i || t_ % 200); i++) tick();
   }
 
   /** 마주 보는 벽의 방향. 벽은 모두 축에 나란하므로 몸 방향에서 가장 가까운 축이다 */
