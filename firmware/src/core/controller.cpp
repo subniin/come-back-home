@@ -99,20 +99,32 @@ void Controller::reportHeading(uint32_t now) {
 void Controller::onStep(float h, uint32_t now) {
   if (phase_ == Phase::IDLE) return;
   float sh = wrap360(h + headOff_);
-  float px = x_, py = y_;
-  const bool assist = assistOn_ && phase_ == Phase::RETURNING;
-  x_ += stepLen_ * sinf(sh * DEG2RAD);
-  y_ += stepLen_ * cosf(sh * DEG2RAD);
-  steps_++;
-  distM_ += stepLen_;
+  float scale = 1.0f;
+  if (lastStepMs_ > 0 && now > lastStepMs_) {
+    uint32_t dt = now - lastStepMs_;
+    if (dt > cfg::STEP_REF_DT_MS && dt <= cfg::STEP_HEADING_GAP_MS) {
+      float s = (float)cfg::STEP_REF_DT_MS / (float)dt;
+      scale = s < cfg::STEP_SLOW_MIN_SCALE ? cfg::STEP_SLOW_MIN_SCALE : s;
+    } else if (dt > cfg::STEP_HEADING_GAP_MS && dt <= cfg::STEP_HOLD_SCALE_MS) {
+      scale = lastStepScale_;  // 느린 걸음 1회 누락 시 최대 보폭(1.0)으로 튀지 않게 직전 비율 유지
+    }
+  }
   if (now - lastStepMs_ <= cfg::STEP_HEADING_GAP_MS) stepGapMs_ = stepGapMs_ ? (stepGapMs_ * 3 + (now - lastStepMs_)) / 4 : now - lastStepMs_;
   lastStepMs_ = now;
+  lastStepScale_ = scale;
+  float stepM = stepLen_ * scale;
+  float px = x_, py = y_;
+  const bool assist = assistOn_ && phase_ == Phase::RETURNING;
+  x_ += stepM * sinf(sh * DEG2RAD);
+  y_ += stepM * cosf(sh * DEG2RAD);
+  steps_++;
+  distM_ += stepM;
   // 복귀 중에도 기록 유지: 실제로 걸은 길이므로 그래프에 추가해도 안전 (취소 후 재진입 대비)
   if (phase_ == Phase::RECORDING || phase_ == Phase::RETURNING) {
     rec_.onStep(px, py, x_, y_, sh);
     if (rec_.full()) logf("WARN,graph full - 노드/간선 한도 초과");
   }
-  if (assist) assistEvent(assist_.onStep(stepLen_, heading_, x_, y_, now), now);
+  if (assist) assistEvent(assist_.onStep(stepM, heading_, x_, y_, now), now);
   if (track_) logf("STEP,%lu,%.2f,%.2f,%.1f", (unsigned long)now, x_, y_, sh);
   if (phase_ == Phase::RETURNING) {
     // 누적 오차 보정: 실제로 꺾은 지점이 기록된 모퉁이 근처면 위치를 그 모퉁이 기준으로 맞춤
@@ -137,7 +149,7 @@ void Controller::startMission(uint32_t now) {
   belt_.allOff();
   guideDir_ = 255;
   x_ = 0; y_ = 0;
-  steps_ = 0; distM_ = 0; testOn_ = false;
+  steps_ = 0; distM_ = 0; lastStepMs_ = 0; lastStepScale_ = 1.0f; testOn_ = false;
   rec_.begin(&graph_, x_, y_, heading_);  // 0번 노드 = 출발점(탈출구)
   phase_ = Phase::RECORDING;
   belt_.playOnce(Signal::CONFIRM);
@@ -225,9 +237,10 @@ void Controller::coast(uint32_t now) {
   while (now >= coastMs_ && remainingM() > cfg::ASSIST_FINISH_M + 2 * stepLen_ && now - lastImuMs_ <= cfg::COAST_MAX_MS && phase_ == Phase::RETURNING) {
     if (guideDir_ != 0) return;  // 꺾을 자리: 제대로 돌았는지 알 수 없으므로 위치를 더 옮기지 않고 센서를 기다린다
     coastMs_ += stepGapMs_;
-    x_ += stepLen_ * sinf(heading_ * DEG2RAD);
-    y_ += stepLen_ * cosf(heading_ * DEG2RAD);
-    assistEvent(assist_.onStep(stepLen_, heading_, x_, y_, now), now);
+    const float m = stepLen_ * lastStepScale_;  // 끊기기 직전 걸음과 같은 보폭
+    x_ += m * sinf(heading_ * DEG2RAD);
+    y_ += m * cosf(heading_ * DEG2RAD);
+    assistEvent(assist_.onStep(m, heading_, x_, y_, now), now);
     updateGuidance(now);
   }
 }

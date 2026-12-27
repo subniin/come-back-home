@@ -102,9 +102,10 @@ int main(int argc, char** argv) {
     Cond c = scene(n);
     c.outage = Outage::NONE;  // 장면 4와 5는 방해를 뺀 같은 조건
     c.block = false;
+    c.walls = false;  // 기존 안내는 벽을 어느 쪽으로 더듬느냐는 우연에 갈리므로 벽 없이 본다
     Result r = simulate(c, zero, 0);
-    CHECK(r.outcome == Outcome::SUCCESS, "장면 %d: %s, 진짜 거리 %.2f m", n, r.reason, r.dist);
-    c.assist = true;
+    CHECK(r.outcome == Outcome::SUCCESS, "장면 %d, 벽 없음: %s, 진짜 거리 %.2f m", n, r.reason, r.dist);
+    c.walls = c.assist = true;
     int ok = 0;
     for (int i = 0; i < 100; i++) ok += simulate(c, zero, i).outcome == Outcome::SUCCESS;
     CHECK(ok == 100, "장면 %d, 개선 안내: 100회 중 %d회 성공", n, ok);
@@ -208,8 +209,8 @@ int main(int argc, char** argv) {
     std::istringstream f(fakeCsv(10, 37) + "50099999");  // 끝이 잘린 줄
     LogReplay r = replaySensorLog(f, {{4, "START"}, {17.5, "RETURN"}});
     CHECK(r.steps == 20, "20걸음 중 %d걸음 감지", r.steps);
-    // 벨트는 직전 두 걸음의 방향을 평균하므로 꺾은 직후 한두 걸음은 늦게 돈다
-    CHECK(fabs(r.x - 7) < 1.1 && fabs(r.y - 7) < 1.1, "북 7 m, 동 7 m 근처 (%.2f, %.2f). 시작 정렬이 37도 차이를 없앰", r.x, r.y);
+    // 벨트는 직전 두 걸음의 방향을 평균하므로 꺾은 직후 한두 걸음은 늦게 돈다: 많아야 한 걸음은 그대로 북쪽, 한 걸음은 45도(0.70 + 0.49 m)
+    CHECK(fabs(r.x - 7) < 1.2 && fabs(r.y - 7) < 1.2, "북 7 m, 동 7 m 근처 (%.2f, %.2f). 시작 정렬이 37도 차이를 없앰", r.x, r.y);
     CHECK(r.badRows == 1, "잘린 줄은 건너뜀");
     bool ret = false, dir = false;
     for (const Line& l : r.lines) { ret = ret || !l.s.compare(0, 15, "PHASE,RETURNING"); dir = dir || !l.s.compare(0, 6, "GUIDE,"); }

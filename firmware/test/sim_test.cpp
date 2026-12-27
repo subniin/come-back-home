@@ -552,6 +552,35 @@ static void testAssistArrival() {
   CHECK(c.phase() == Phase::ARRIVED && dist2d(c.x(), c.y(), 0, 0) <= cfg::ARRIVE_RADIUS_M, "출발점 쪽으로 걸어 1 m 안에 들어오면 도착");
 }
 
+// 느린 걸음 보폭 축소가 위치, 거리, 끊긴 동안의 추측 항법에 똑같이 쓰인다
+static void testSlowStep() {
+  printf("\n[14] 느린 걸음 보폭 축소\n");
+  Controller c; c.begin(motorWrite, logFn);
+  auto go = [&](float h, int n, int ms) {
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < ms / 50; j++) { T += 50; c.onHeading(h, T); c.tick(T); }
+      c.onStep(h, T);
+    }
+  };
+  const float L = c.stepLen();
+  c.onCommand("ASSIST ON", T);
+  c.onCommand("START", T);
+  go(0, 1, 600); go(0, 10, 700);
+  CHECK(fabsf(c.y() - 11 * L) < 0.01f, "0.7초 이하 간격은 기본 보폭");
+  go(0, 10, 1000);
+  CHECK(fabsf(c.y() - 18 * L) < 0.01f, "1.0초 간격은 0.7배");
+  go(0, 1, 1400); go(0, 1, 2000);
+  CHECK(fabsf(c.y() - 19.2f * L) < 0.01f, "1.4초 간격은 하한 0.6배, 한 걸음 놓친 간격은 직전 비율 유지");
+  go(0, 9, 600);
+  c.onCommand("RETURN", T);
+  go(180, 6, 1000);
+  const float y0 = c.y();
+  allLines.clear();
+  for (int i = 0; i < 200; i++) { T += 20; c.tick(T); }  // 4초 끊김
+  int n = (int)lroundf((y0 - c.y()) / (0.7f * L));
+  CHECK(n >= 2 && fabsf(y0 - c.y() - n * 0.7f * L) < 0.01f, "끊긴 동안에도 직전 느린 걸음과 같은 보폭으로 이어 셈");
+}
+
 int main(int argc, char** argv) {
   if (argc > 1 && !strcmp(argv[1], "-v")) verbose = true;
   srand(42);
@@ -568,6 +597,7 @@ int main(int argc, char** argv) {
   testGradientMode();
   testGradientSignals();
   testAssistArrival();
+  testSlowStep();
   printf("\n==== %s (%d failures) ====\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails ? 1 : 0;
 }

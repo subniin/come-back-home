@@ -83,7 +83,8 @@ inline Inputs noErrors(Inputs in) {
   for (const char* k : {"stride_person_sd", "stride_step_sd", "return_ratio_sd", "veer_step_sd", "miss_entry", "miss_return", "extra_step",
                         "mount_deg", "session_deg_sd", "drift_deg_min_sd", "heading_noise_sd", "react_s", "react_sd", "turn_error_sd"})
     in.v.at(k) = 0;
-  in.v.at("return_ratio") = 1;
+  // 벨트는 느린 걸음을 짧게 센다. 벨트가 아는 대로 걷는 것이 오차 없음이므로 보폭도 같은 비율로 줄인다(stride_mean 과 같은 까닭)
+  in.v.at("return_ratio") = fmax(cfg::STEP_SLOW_MIN_SCALE, fmin(1, cfg::STEP_REF_DT_MS / 1000.0 / in.v.at("return_period_s")));
   in.v.at("recognition") = 1;
   in.v.at("stride_mean") = cfg::STEP_LENGTH_M;
   return in;

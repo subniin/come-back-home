@@ -36,10 +36,15 @@ constexpr float CORNER_SNAP_RADIUS_M  = 3.0f;   // 꺾은 지점과 모퉁이 �
 constexpr float CORNER_SNAP_ANGLE_DEG = 45.0f;  // 꺾은 뒤 방향이 기록된 다음 구간 방향과 이 각도 이내여야 맞춤
 
 // 걸음 검출 (가속도 크기, g 단위) - 센서 담당과 함께 튜닝
-constexpr float    STEP_HI_G        = 1.08f;
-constexpr float    STEP_LO_G        = 1.00f;
+// 2026-12-27 실측(04_v2, 06_v2): 느린·작은 보행 피크 미달 및 재무장 실패로 걸음 누락 -> 단계적 완화
+constexpr float    STEP_HI_G        = 1.035f;
+constexpr float    STEP_LO_G        = 1.005f;
 constexpr uint32_t STEP_MIN_MS      = 300;
 constexpr uint32_t STEP_HEADING_GAP_MS = 1500; // 걸음 사이가 이보다 길면 걸음 헤딩 평균을 새로 시작 (멈춤 동안의 헤딩 제외)
+// 느린 걸음 보폭 축소 (2026-12-27 실측 12·13_v2 반영: 선형 비례 700/dt, 하한 0.60)
+constexpr uint32_t STEP_REF_DT_MS      = 700;   // 이 간격 이하이면 기본 보폭 1.0배
+constexpr uint32_t STEP_HOLD_SCALE_MS  = 3000;  // 1걸음 누락 구간(1.5~3초)은 1.0배로 튀지 않고 직전 축소 보폭 유지
+constexpr float    STEP_SLOW_MIN_SCALE = 0.60f; // 느린 걸음 보폭 하한 비율 (0.607 × 0.60 ≈ 0.36m)
 
 // ---------------- 복귀 안내 ----------------
 constexpr float    ARRIVE_RADIUS_M  = 1.0f;  // 웨이포인트 도달 판정 반경
