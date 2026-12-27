@@ -30,7 +30,7 @@ const num = (el) => (el.value.trim() === '' ? null : Number(el.value));
 const f = (v, d, unit = '') => (v == null || !Number.isFinite(v) ? '-' : `${v.toFixed(d)}${unit}`);
 
 /** 보정 패널. 이미 받은 줄(ingest)과 명령 전송(send)만 쓰고 BLE 연결부는 건드리지 않는다. */
-export function createCalPanel({ $, send, warn }) {
+export function createCalPanel({ $, send, warn, onTestBegin }) {
   const collector = createTestCollector();
   let history = loadHistory();
   let cur = null; // { id, lines, saved }
@@ -165,7 +165,7 @@ export function createCalPanel({ $, send, warn }) {
       if (!ev) return;
       if (ev.event === 'begin') {
         cur = null;
-        setState(`테스트 "${ev.id}" 진행 중. 걷고 나서 테스트 종료를 누르세요.`);
+        setState(`테스트 "${ev.id}" 진행 중. 걷고 나서 보정 테스트 종료를 누르세요.`);
       } else {
         cur = { id: ev.test.id, lines: ev.test.lines, saved: false };
         const sum = ev.test.lines.some((l) => l.startsWith('TESTSUM,'));
@@ -176,7 +176,7 @@ export function createCalPanel({ $, send, warn }) {
     },
     reset() {
       collector.reset();
-      setState('테스트 전. 시작을 누르면 펌웨어 경로 기록이 새로 시작됩니다.');
+      setState('테스트 전. 시작을 누르면 벨트의 경로 기록이 새로 시작되고, 테스트 로그도 함께 기록됩니다.');
     },
     render,
     setAvailable(can) {
@@ -191,6 +191,7 @@ export function createCalPanel({ $, send, warn }) {
           warn('테스트 이름은 영문·숫자·-·_ 8자 이하로 쓰세요 (BLE 한 줄 20바이트 제한)');
           return;
         }
+        onTestBegin();
         send(`TEST BEGIN ${id}`);
       };
       $('btnTestEnd').onclick = () => send('TEST END');
