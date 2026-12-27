@@ -79,6 +79,7 @@ IMU <accG> <headDeg>
 | `OFF` | 모터 시험 종료. 복귀 중이면 다음 갱신 때 안내가 다시 나옴 |
 | `GRAD ON` / `GRAD OFF` / `GRAD WEAK 0~255` / `GRAD` | 방향 진동 세기 차등. 기본은 꺼짐(기존 ON/OFF). 켜면 DIRECTION이 목표 강하게 + 양옆(±45°) 약하게. `WEAK`는 약한 세기(듀티)로 재부팅하면 `config.h` 값. 설계는 `haptic_gradient_design.md` |
 | `SNAP ON` / `SNAP OFF` | 복귀 중 모퉁이 자동 맞춤. 기본은 켜짐 |
+| `ASSIST ON` / `ASSIST OFF` | 개선 복귀 안내(막힘 추론, 구간 따라가기, 끊김 동안 이어 세기). 기본은 꺼짐. 복귀 중에는 거절한다(`ERR,BUSY,ASSIST,RETURNING`). 켜면 `SNAP`은 쓰지 않는다. 사람으로 시험하기 전이다 |
 | `SIM STEP <heading> [n]` | 센서 없이 n걸음. n 기본 1 |
 | `SIM HEAD <h>` | 헤딩만 바꿈 |
 | `SELFTEST` / `SELFTEST 1~4` / `SELFTEST NOISE <deg>` | 내장 시나리오. 현재 미션에 영향 없음 |
@@ -153,6 +154,9 @@ Android 대시보드가 파싱하는 줄은 `STEP`, `GUIDE`, `PHASE`다. 웹 대
 | 헤딩 | `HEAD,<deg>` | `TRACK ON`일 때 순간 헤딩(`HEADOFF` 포함, 0~360, 소수 1자리). 최대 20Hz(50 ms 간격), 직전 보고보다 1° 이상 바뀌었거나 1초가 지났을 때만. 최대 11바이트(`HEAD,359.9`) |
 | 맞춤 | `SNAP,node=<id>,shift=(dx,dy),<m>m` | 모퉁이 맞춤이 일어났을 때 |
 | 맞춤 | `SNAP,ON` / `SNAP,OFF` | `SNAP` 명령 |
+| 개선 안내 | `ASSIST,ON` / `ASSIST,OFF` | `ASSIST` 명령 |
+| 개선 안내 | `ASSIST,<CORNER\|PROBE\|FOUND>,wp=<id>` | 모퉁이에 닿았다고 봄 / 앞이 막혔다고 보고 옆으로 옮김 / 길을 다시 찾음 |
+| 개선 안내 | `COAST,<BEGIN\|END>,<x>,<y>` | 복귀 중 센서가 0.4초 넘게 끊겨 위치를 이어 세기 시작함 / 센서가 돌아옴 |
 | 추적 | `TRACK,ON` / `TRACK,OFF` | `TRACK` 명령 |
 | 테스트 | `TESTLOG,BEGIN,<id>,<ms>` / `TESTLOG,END,<id>,<ms>` | `TEST BEGIN` / `TEST END` |
 | 테스트 | `TESTLOG,END,<id>,<ms>,ABORTED` | 테스트 중 `START`·`TEST BEGIN`·BOOT 짧게. `TESTSUM` 없음 |

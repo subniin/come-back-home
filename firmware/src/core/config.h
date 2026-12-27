@@ -45,6 +45,25 @@ constexpr uint32_t STEP_HEADING_GAP_MS = 1500; // 걸음 사이가 이보다 길
 constexpr float    ARRIVE_RADIUS_M  = 1.0f;  // 웨이포인트 도달 판정 반경
 constexpr uint32_t GUIDE_UPDATE_MS  = 100;   // 안내 방향 재계산 주기 (헤딩이 오면 그때도 바로 재계산)
 
+// ---------------- 개선 복귀 안내 (ASSIST, return_assist.h) ----------------
+// 전부 실측 전 추정값. 기본은 꺼짐(기존 되짚기 안내). 'ASSIST ON' 명령으로 켠다.
+constexpr bool     ASSIST_DEFAULT_ON  = false; // 사람으로 시험하기 전에는 false
+constexpr uint32_t ASSIST_STALL_MS    = 4000;  // 가리킨 쪽을 보는데 이 시간 동안 걸음이 없으면 앞이 막힌 것으로 봄
+constexpr float    ASSIST_FRONT_DEG   = 8.0f;  // 다른 방향에서 "앞"으로 바뀌는 각. 넓으면 비스듬히 선 채 앞으로 걷게 됨
+constexpr float    ASSIST_BEND_DEG    = 20.0f; // 이보다 작게 꺾이는 노드는 한 구간으로 이음
+constexpr float    ASSIST_LOOKAHEAD_M = 3.0f;  // 구간에서 벗어났을 때 되돌아오는 완만함
+constexpr float    ASSIST_FREE_M      = 1.4f;  // 막히지 않고 이만큼 걸으면 구간에 올라선 것으로 봄
+constexpr float    ASSIST_NEAR_M      = 1.0f;  // 구간 끝까지 (이 값 + 구간 길이 × RATIO) 안에서 막히면 모퉁이로 봄
+constexpr float    ASSIST_NEAR_RATIO  = 0.15f; // 걸은 거리에 비례해 커지는 위치 오차 몫
+constexpr float    ASSIST_EARLY_M     = 2.0f;  // 꺾은 뒤 이만큼 걷기 전에 막히면 너무 일찍 꺾은 것으로 봄
+constexpr float    ASSIST_PROBE_M     = 1.2f;  // 옆으로 한 번 옮기는 거리
+constexpr float    ASSIST_SEARCH_M    = 5.0f;  // 한쪽으로 이만큼 찾아도 없으면 반대쪽
+constexpr int      ASSIST_MAX_FLIPS   = 4;     // 방향을 이만큼 바꿔도 못 찾으면 경로 없음
+constexpr float    ASSIST_FINISH_M    = 0.5f;  // 출발점까지 이만큼 남으면 도착
+constexpr float    ASSIST_END_STOP_M  = 2.0f;  // 마지막 구간에서 막혀 멈췄고 이만큼 안이면 도착
+constexpr uint32_t COAST_AFTER_MS     = 400;   // 복귀 중 센서가 이만큼 끊기면 직전 걸음 속도로 위치를 이어 셈(추측 항법)
+constexpr uint32_t COAST_MAX_MS       = 20000; // 이어 세는 최대 시간
+
 // ---------------- 실시간 헤딩 보고 (HEAD, 대시보드 화살표용) ----------------
 constexpr uint32_t HEAD_MIN_MS        = 50;    // 최대 20Hz
 constexpr float    HEAD_DEADBAND_DEG  = 1.0f;  // 이만큼 바뀌어야 보고

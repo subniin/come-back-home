@@ -11,6 +11,7 @@ ComebackHome/
 │   ├─ haptic.*            8채널 햅틱 신호 체계 (docs/haptic_spec.md (저장소 루트의 docs/))
 │   ├─ path_graph.*        경로 그래프 + 기록기 (지나온 노드 순서 trail)
 │   ├─ return_guide.*      복귀 안내 (trail 역순 되짚기)
+│   ├─ return_assist.*     개선 복귀 안내 (ASSIST ON, 기본 꺼짐)
 │   ├─ step_detector.h     간단한 걸음 검출, 걸음 헤딩 평균
 │   ├─ pdr_selftest.*      SELFTEST 명령: 걸음 데이터 변수로 백트래킹 알고리즘만 확인
 │   └─ controller.*        단계 관리(기록→복귀→도착), 버튼·명령어 처리
@@ -37,6 +38,7 @@ VS Code(PlatformIO)는 폴더를 열고 빌드하면 되고, 보드는 *ESP32 De
 3. **복귀(백트래킹):** trail을 역순으로 뒤집어 지나온 길을 그대로 되짚는다. 막다른 길에 들어갔다 나온 구간도 그대로 다시 지나가며, 되짚는 도중 출발 노드에 닿으면 거기서 끝난다. 다음 지점 방향과 내 헤딩의 차이를 모터 번호(0~7)로 바꿔 진동을 준다. 지점은 순서대로만 통과 처리한다.
 4. **차단:** `BLOCK` 명령이 오면 지금 가던 간선을 막힌 것으로 표시하고, 다른 길은 찾지 않고 바로 `NO_ROUTE` 신호를 준다(그 자리에서 대기·구조 요청).
 5. **누적 오차 보정(모퉁이 자동 맞춤):** PDR은 걸을수록 오차가 쌓인다. 복귀 중 실제로 꺾은 것이 확정되면(35° 이상 2걸음), 그 지점에서 3m 이내에 기록된 모퉁이가 있고 꺾은 뒤 방향이 기록된 다음 구간 방향과 45° 이내로 맞으면, 꺾은 지점을 그 모퉁이로 보고 현재 위치를 평행이동한다. 그래서 오차가 모퉁이를 지날 때마다 리셋되고, 남는 오차는 마지막 모퉁이 이후 구간만큼이다. `SNAP OFF`로 끌 수 있다(비교 실험용).
+6. **개선 복귀 안내(`ASSIST ON`, 기본 꺼짐, 사람으로 시험하기 전):** 가리킨 쪽을 보는데 4초 동안 걸음이 없으면 앞이 막힌 것으로 본다. 구간 끝 근처면 다음 구간으로 넘어가고, 아니면 옆으로 1.2m씩 옮기며 길을 다시 찾는다. 네 번 방향을 바꿔도 없으면 `NO_ROUTE`다. 안내는 경유점이 아니라 기록한 구간의 방향을 따르고, 잘 걷고 있으면 옆 어긋남을 지운다. 센서가 끊기면 곧은 길에서만 직전 걸음 속도로 최대 20초 위치를 이어 세며, 그동안 도착이라고 하지 않는다. 켜면 5번(모퉁이 맞춤)은 쓰지 않는다. 시뮬레이션 비교는 `simulator/README.md`에 있다.
 
 ## 센서 없이 바로 테스트 (시리얼 모니터 115200, LF)
 ```
@@ -82,7 +84,7 @@ g++ -std=c++17 -I../src/core realtime_test.cpp ../src/core/*.cpp -o realtime && 
 ## 팀원과 맞춰야 할 것
 - **센서/앱 담당:** 폰 앱이 BLE로 `IMU <accG> <headDeg>`를 50Hz로 보내면 된다. ESP32에 센서를 직접 달 경우에는 `src/main.cpp`의 `readImu`를 채운다. 헤딩은 0~360° 시계방향이다. 센싱 앱은 폰 자세와 무관한 정면 헤딩을 쓰고, 시작 약 2초 동안 자북에 맞춘 뒤 `GAME_ROTATION_VECTOR`를 유지한다.
 - **하드웨어 담당:** `MOTOR_PINS` 핀 번호를 맞춰야 한다. 모터는 드라이버를 거쳐 연결해야 하며, 전체 진동(STOP, NO_ROUTE) 신호에서는 8개가 동시에 켜지므로 전류 용량을 확인해야 한다.
-- **앱 담당:** 펌웨어가 받는 줄은 `IMU`와 명령 `HELP`, `START`, `RETURN`, `CANCEL`, `MARK`, `BLOCK`, `DIR`, `OFF`, `SNAP`, `SIM`, `SELFTEST`, `STATUS`, `DUMP`, `TRACK`, `TEST`, `STEPLEN`, `HEADOFF`, `CAL`이다. 그 밖의 명령(`ENV`, `AUTO`, `SIG` 등)은 `ERR,unknown command`로 응답한다. 대시보드 앱은 아직 `ENV IN` / `ENV OUT` / `AUTO`를 보낸다. 실내외 전환은 허리 스위치 3번 또는 BOOT 길게 누르기로만 된다. 통신 줄 형식은 저장소 `docs/protocol.md`를 본다.
+- **앱 담당:** 펌웨어가 받는 줄은 `IMU`와 명령 `HELP`, `START`, `RETURN`, `CANCEL`, `MARK`, `BLOCK`, `DIR`, `OFF`, `SNAP`, `ASSIST`, `SIM`, `SELFTEST`, `STATUS`, `DUMP`, `TRACK`, `TEST`, `STEPLEN`, `HEADOFF`, `CAL`이다. 그 밖의 명령(`ENV`, `AUTO`, `SIG` 등)은 `ERR,unknown command`로 응답한다. 대시보드 앱은 아직 `ENV IN` / `ENV OUT` / `AUTO`를 보낸다. 실내외 전환은 허리 스위치 3번 또는 BOOT 길게 누르기로만 된다. 통신 줄 형식은 저장소 `docs/protocol.md`를 본다.
 
 ## 한계
 - PDR은 걸을수록 오차가 쌓인다. 50m 정도까지는 현실적인 범위지만, 그 이상은 UWB 같은 보정 수단이 필요하다.
