@@ -10,7 +10,7 @@ namespace chh {
 
 enum class Signal : uint8_t {
   NONE = 0,
-  DIRECTION,  // 해당 방향 모터 1회, 1.2초마다 반복         (이동 방향)
+  DIRECTION,  // 해당 방향 모터 연속 진동              (이동 방향)
   CONFIRM,    // 정면 아주 짧게 1회                         (명령/버튼 확인)
   BLOCKED,    // 양옆(2,6) 짧게 2회                          (경로 차단 → 재탐색)
   MODE_AUTO,  // 앞뒤(0,4) 길게 2회                          (연결 끊김 → 자율 모드)

@@ -16,11 +16,11 @@ int main() {
     float d = h.onStep(-1, t += 500);
     assert(diff(d, 0) < 1.0f);
   }
-  // 90° 회전 후 2걸음이 지나면 새 방향으로 수렴
+  // 90° 회전 후 첫 걸음부터 새 방향 (직전 걸음 구간은 섞지 않음)
   for (int step = 0; step < 2; step++) {
     for (int i = 0; i < 25; i++) h.add(90);
     float d = h.onStep(-1, t += 500);
-    assert(step == 0 ? (d > 30 && d < 60) : diff(d, 90) < 0.1f);
+    assert(diff(d, 90) < 0.1f);
   }
   // 멈춤: 0°로 5초 서 있다가 90°로 돌아 1초 뒤 첫 걸음 → 멈춤 동안의 0°가 섞이지 않고 지금 헤딩(fallback)
   for (int i = 0; i < 250; i++) h.add(0);

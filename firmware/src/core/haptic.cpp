@@ -30,8 +30,7 @@ HapticPattern makePattern(Signal s, uint8_t dir, bool gradient) {
       } else {
         p.add(bit(dir), cfg::DIR_PULSE_MS);
       }
-      p.add(0, cfg::DIR_PERIOD_MS - cfg::DIR_PULSE_MS);
-      p.repeat = true;
+      p.repeat = true;  // 쉬는 구간 없이 반복 = 연속 진동
       break;
     case Signal::CONFIRM:
       p.add(bit(0), 80);

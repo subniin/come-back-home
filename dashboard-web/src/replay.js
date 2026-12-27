@@ -153,8 +153,6 @@ export function createSimulator(onLine) {
   let pulseUntil = 0;
   let pulseMask = 0;
   let dirMotor = -1;
-  let dirOnUntil = 0;
-  let dirOffUntil = 0;
   let arrivedStep = -1;
   let arrivedUntil = 0;
   let blockSeq = null; // 차단 패턴: [마스크, 길이ms] 목록. 끝나면 경로 없음으로 넘어간다
@@ -260,19 +258,10 @@ export function createSimulator(onLine) {
         noRouteOnUntil = tMs + 800;
         setMask(0xff, nowPerf);
       }
-    } else if (dirMotor >= 0) {
-      if (dirOnUntil && tMs >= dirOnUntil) {
-        dirOnUntil = 0;
-        dirOffUntil = tMs + 950;
-        setMask(0, nowPerf);
-      } else if (dirOffUntil && tMs >= dirOffUntil) {
-        dirOffUntil = 0;
-        dirOnUntil = tMs + 250;
-        setDir(dirMotor, nowPerf);
-      }
     } else if (pulseUntil && tMs >= pulseUntil) {
       pulseUntil = 0;
-      setMask(0, nowPerf);
+      if (dirMotor >= 0) setDir(dirMotor, nowPerf); // 방향 신호는 연속
+      else setMask(0, nowPerf);
     }
 
     if (mask === lastSentMask && nowPerf - lastHapAt >= 1000) hap(nowPerf);
@@ -353,8 +342,6 @@ export function createSimulator(onLine) {
         emit(`PHASE,RETURNING,retrace=${retrace.length} nodes,dist=${(path.length * 0.7).toFixed(1)}m`);
         const dir = guideTowardHome();
         dirMotor = dir;
-        dirOnUntil = tMs + 250;
-        dirOffUntil = 0;
         setDir(dir, nowPerf);
         emit(`GUIDE,dir=${dir},wp=0,remain=${(path.length * 0.7).toFixed(1)}m`);
         return;
@@ -404,8 +391,6 @@ export function createSimulator(onLine) {
       const dir = /^DIR\s+([0-7])$/i.exec(c);
       if (dir) {
         dirMotor = Number(dir[1]);
-        dirOnUntil = tMs + 250;
-        dirOffUntil = 0;
         const prev = mask;
         const prevWeak = weakMask;
         setDir(dirMotor, nowPerf);
@@ -447,7 +432,6 @@ export function createSimulator(onLine) {
             const d = guideTowardHome();
             if (d !== dirMotor) {
               dirMotor = d;
-              dirOnUntil = tMs + 250;
               setDir(d, nowPerf);
               emit(`GUIDE,dir=${d},wp=0,remain=${dist.toFixed(1)}m`);
             }
@@ -464,7 +448,6 @@ export function createSimulator(onLine) {
           const d = guideTowardHome();
           if (d !== dirMotor) {
             dirMotor = d;
-            dirOnUntil = tMs + 250;
             setDir(d, nowPerf);
             emit(`GUIDE,dir=${d},wp=0,remain=${Math.hypot(x, y).toFixed(1)}m`);
           }

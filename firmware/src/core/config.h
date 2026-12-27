@@ -9,8 +9,7 @@ namespace cfg {
 
 // ---------------- 햅틱 (허리 8개 모터) ----------------
 constexpr int      MOTOR_COUNT      = 8;
-constexpr uint16_t DIR_PULSE_MS     = 250;   // 방향 신호 1회 진동 길이
-constexpr uint16_t DIR_PERIOD_MS    = 1200;  // 방향 신호 반복 주기
+constexpr uint16_t DIR_PULSE_MS     = 250;   // 방향 신호 패턴 길이 (반복해서 연속 진동)
 constexpr float    SECTOR_HYST_DEG  = 7.0f;  // 방향 경계에서 모터가 깜빡이며 바뀌는 것 방지
 
 // ---------------- 방향 진동 세기 차등 (docs/haptic_gradient_design.md) ----------------
@@ -36,7 +35,7 @@ constexpr float CORNER_SNAP_RADIUS_M  = 3.0f;   // 꺾은 지점과 모퉁이 �
 constexpr float CORNER_SNAP_ANGLE_DEG = 45.0f;  // 꺾은 뒤 방향이 기록된 다음 구간 방향과 이 각도 이내여야 맞춤
 
 // 걸음 검출 (가속도 크기, g 단위) - 센서 담당과 함께 튜닝
-constexpr float    STEP_HI_G        = 1.12f;
+constexpr float    STEP_HI_G        = 1.08f;
 constexpr float    STEP_LO_G        = 1.00f;
 constexpr uint32_t STEP_MIN_MS      = 300;
 constexpr uint32_t STEP_HEADING_GAP_MS = 1500; // 걸음 사이가 이보다 길면 걸음 헤딩 평균을 새로 시작 (멈춤 동안의 헤딩 제외)
@@ -46,8 +45,8 @@ constexpr float    ARRIVE_RADIUS_M  = 1.0f;  // 웨이포인트 도달 판정 �
 constexpr uint32_t GUIDE_UPDATE_MS  = 100;   // 안내 방향 재계산 주기 (헤딩이 오면 그때도 바로 재계산)
 
 // ---------------- 실시간 헤딩 보고 (HEAD, 대시보드 화살표용) ----------------
-constexpr uint32_t HEAD_MIN_MS        = 100;   // 최대 10Hz
-constexpr float    HEAD_DEADBAND_DEG  = 2.0f;  // 이만큼 바뀌어야 보고
+constexpr uint32_t HEAD_MIN_MS        = 50;    // 최대 20Hz
+constexpr float    HEAD_DEADBAND_DEG  = 1.0f;  // 이만큼 바뀌어야 보고
 constexpr uint32_t HEAD_HEARTBEAT_MS  = 1000;  // 안 바뀌어도 이 주기로 한 번
 
 // ---------------- 메모리 ----------------
