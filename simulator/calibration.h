@@ -30,7 +30,7 @@ inline Analysis analyze(const Test& in) {
   Analysis r;
   std::vector<double> t, head;
   int steps = 0;
-  double applied = 0;
+  double applied = 0, dist = 0, stepLen = 0;
   bool sum = false;
   for (const std::string& l : in.lines) {
     double ms, x, y, h;
@@ -40,6 +40,8 @@ inline Analysis analyze(const Test& in) {
       sum = true;
       steps = atoi(l.c_str() + a + 7);
       applied = atof(l.c_str() + b + 9);
+      size_t d = l.find(",dist="), s = l.find(",steplen=");
+      if (d != std::string::npos && s != std::string::npos) { dist = atof(l.c_str() + d + 6); stepLen = atof(l.c_str() + s + 9); }
     }
   }
   if (t.size() >= 3) {  // 걸음 간격이 중앙값의 0.5배 미만이거나 1.5배 초과면 누락이나 중복으로 본다
@@ -52,7 +54,8 @@ inline Analysis analyze(const Test& in) {
   }
   if (!sum) return r;
   if (in.distM > 0 && steps > 0) {
-    double v = in.distM / steps;
+    double full = stepLen > 0 && dist > 0 ? dist / stepLen : steps;  // 벨트가 느린 걸음을 짧게 센 만큼 뺀 걸음 수
+    double v = in.distM / (steps - full >= .5 ? full : steps);
     if (v >= .3 && v <= 1.2) { r.stepLen = v; r.weight = in.distM; }
   }
   if (head.size() >= 5) {

@@ -296,3 +296,21 @@ test('analyzeLogRun & summarizeLogRuns compute STEPLEN from accumulated live tes
   assert.deepEqual(summary.commands, ['STEPLEN 0.700']);
   assert.ok(Math.abs(summary.meanDistErrPct - 15) < 0.5);
 });
+
+test('느린 걸음을 줄여 센 시험도 원래 보폭을 권한다 (TESTSUM이 있을 때와 없을 때, 옛 펌웨어)', () => {
+  const walk = (slow) => {  // 적용 보폭 0.70, 실제로는 기본 0.60 m. 1초마다 걸으면 벨트도 사람도 0.7배
+    const lines = [];
+    let y = 0;
+    for (let i = 0; i < 20; i++) { y += 0.7 * (i ? slow : 1); lines.push(`STEP,${1000 + i * 1000},0.00,${y.toFixed(2)},0.0`); }
+    return { lines, dist: y, trueDistanceM: 0.6 * (1 + 19 * slow) };
+  };
+  for (const slow of [0.7, 1]) {
+    const { lines, dist, trueDistanceM } = walk(slow);
+    const sum = `TESTSUM,s,steps=20,x=0.00,y=${dist.toFixed(2)},head=0.0,dist=${dist.toFixed(2)},steplen=0.700,headoff=0.0,snap=0`;
+    const withSum = analyzeTest({ lines: [...lines, sum], trueDistanceM, trueHeading: 0 });
+    assert.ok(Math.abs(withSum.steplenNew - 0.6) < 0.001, `${withSum.steplenNew}`);
+    const log = analyzeLogRun({ id: 'l', source: 'live', info: { kind: '직선', distanceM: trueDistanceM } }, ['CAL,steplen=0.700,headoff=0.0', ...lines].map((line) => ({ line })));
+    assert.ok(log.used && Math.abs(log.result.steplenNew - 0.6) < 0.005, `${log.result.steplenNew}`);
+    assert.ok(Math.abs(log.result.measuredDist - dist) < 0.05);
+  }
+});

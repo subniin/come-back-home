@@ -66,7 +66,7 @@ STEPLEN 0.66        ← 보폭 0.3~1.2m. NVS 저장(재부팅 후 유지), CAL,s
 HEADOFF -8.5        ← 헤딩 오프셋 -180~180°. 모든 헤딩에 한 번 더함. NVS 저장
 CAL / CAL RESET     ← 현재 보정값 출력 / config.h 기본값(보폭 0.70, 오프셋 0)으로 복원
 ```
-`dist`는 걸음마다 당시 보폭(느린 걸음이면 줄인 값)을 더한 이동거리다. `STEPLEN`은 간격 0.7초 이하의 걸음 기준이므로 보정 시험은 그 빠르기로 걷는다. 느리게 걸은 시험의 권장값은 이미 짧아서, 적용하면 두 번 줄어든다. `STEP` 로그의 x/y/heading은 보정이 반영된 값이고, 어떤 보정이 적용됐는지는 `TESTSUM`의 `steplen`/`headoff`로 안다. 헤딩 오프셋은 `onHeading`/`onStep` 입력 지점에서 한 번만 더하고 0~360°로 정규화한다. 보폭 기본값은 `config.h`의 `STEP_LENGTH_M`이고, NVS 저장은 `main.cpp`가 맡는다(core는 setter/getter와 부팅 값 범위 검사만).
+`dist`는 걸음마다 당시 보폭(느린 걸음이면 줄인 값)을 더한 이동거리다. `STEPLEN`은 간격 0.7초 이하의 걸음 기준이다. 대시보드 보정 패널은 느리게 걸은 시험이면 줄여 센 만큼 걸음 수를 빼고 권장값을 낸다. `STEP` 로그의 x/y/heading은 보정이 반영된 값이고, 어떤 보정이 적용됐는지는 `TESTSUM`의 `steplen`/`headoff`로 안다. 헤딩 오프셋은 `onHeading`/`onStep` 입력 지점에서 한 번만 더하고 0~360°로 정규화한다. 보폭 기본값은 `config.h`의 `STEP_LENGTH_M`이고, NVS 저장은 `main.cpp`가 맡는다(core는 setter/getter와 부팅 값 범위 검사만).
 
 `STEPLEN`/`HEADOFF`/`CAL RESET`은 대기(`IDLE`)에서만 받고, 그 밖의 단계(테스트 중, 기록·복귀 중, 도착·경로 없음)에서는 `ERR,BUSY,<명령>,<단계>`로 거절한다. 기록한 경로와 복귀, 한 테스트의 걸음이 다른 보폭·오프셋을 쓰면 안 되기 때문이다. `TEST END`가 `IDLE`로 가므로 "테스트 → `TEST END` → 보정 적용" 순서로 쓴다. `TEST BEGIN`은 복귀 중과 테스트가 아닌 기록 중에만 거절하고, 테스트 중 `RETURN`도 거절한다. 테스트 중 `START`(스위치 1번)는 `TESTLOG,END,<id>,<ms>,ABORTED`를 낸 뒤 새 미션을 시작하고, BOOT 짧게는 같은 줄을 낸 뒤 `IDLE`로 간다. 새 미션마다 `main.cpp`가 걸음 헤딩 평균(`StepHeading`)을 비운다. 자세한 규칙은 `docs/protocol.md` 3.2.
 
@@ -84,7 +84,7 @@ g++ -std=c++17 -I../src/core realtime_test.cpp ../src/core/*.cpp -o realtime && 
 ## 팀원과 맞춰야 할 것
 - **센서/앱 담당:** 폰 앱이 BLE로 `IMU <accG> <headDeg>`를 50Hz로 보내면 된다. ESP32에 센서를 직접 달 경우에는 `src/main.cpp`의 `readImu`를 채운다. 헤딩은 0~360° 시계방향이다. 센싱 앱은 폰 자세와 무관한 정면 헤딩을 쓰고, 시작 약 2초 동안 자북에 맞춘 뒤 `GAME_ROTATION_VECTOR`를 유지한다.
 - **하드웨어 담당:** `MOTOR_PINS` 핀 번호를 맞춰야 한다. 모터는 드라이버를 거쳐 연결해야 하며, 전체 진동(STOP, NO_ROUTE) 신호에서는 8개가 동시에 켜지므로 전류 용량을 확인해야 한다.
-- **앱 담당:** 펌웨어가 받는 줄은 `IMU`와 명령 `HELP`, `START`, `RETURN`, `CANCEL`, `MARK`, `BLOCK`, `DIR`, `OFF`, `SNAP`, `ASSIST`, `SIM`, `SELFTEST`, `STATUS`, `DUMP`, `TRACK`, `TEST`, `STEPLEN`, `HEADOFF`, `CAL`이다. 그 밖의 명령(`ENV`, `AUTO`, `SIG` 등)은 `ERR,unknown command`로 응답한다. 대시보드 앱은 아직 `ENV IN` / `ENV OUT` / `AUTO`를 보낸다. 실내외 전환은 허리 스위치 3번 또는 BOOT 길게 누르기로만 된다. 통신 줄 형식은 저장소 `docs/protocol.md`를 본다.
+- **앱 담당:** 펌웨어가 받는 줄은 `IMU`와 명령 `HELP`, `START`, `RETURN`, `CANCEL`, `MARK`, `BLOCK`, `DIR`, `OFF`, `SNAP`, `ASSIST`, `SIM`, `SELFTEST`, `STATUS`, `DUMP`, `TRACK`, `TEST`, `STEPLEN`, `HEADOFF`, `CAL`이다. 그 밖의 명령(`ENV`, `AUTO`, `SIG` 등)은 `ERR,unknown command`로 응답한다. 대시보드 앱은 아직 `ENV IN` / `ENV OUT` / `AUTO`를 보낸다. 실내외 전환은 BOOT 길게 누르기로만 된다(허리 스위치는 임시로 꺼 둠). 통신 줄 형식은 저장소 `docs/protocol.md`를 본다.
 
 ## 한계
 - PDR은 걸을수록 오차가 쌓인다. 50m 정도까지는 현실적인 범위지만, 그 이상은 UWB 같은 보정 수단이 필요하다.

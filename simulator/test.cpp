@@ -193,6 +193,11 @@ int main(int argc, char** argv) {
     CHECK(!strcmp(r.reason, "arrived") && r.outcome == Outcome::FALSE_ARRIVAL, "보폭이 20%% 짧으면 벨트는 도착이라 하지만 %.2f m 떨어져 있어 실패", r.dist);
   }
 
+  {
+    cal::Test slow{{"TESTSUM,s,steps=20,x=0.00,y=10.01,head=0.0,dist=10.01,steplen=0.700,headoff=0.0,snap=0"}, .6 * (1 + 19 * .7), 0};
+    CHECK(fabs(cal::analyze(slow).stepLen - .6) < .001, "느린 걸음을 줄여 센 보정 시험도 원래 보폭 0.60 m를 얻음");
+  }
+
   puts("[8] 입력값 파일");
   {
     std::ofstream("simulator/build/bad.txt") << "runs | 많이 | 회 | 임시 | x\n";
