@@ -63,7 +63,7 @@ async def play(b, sem, w, h, vid, pick, guide='new'):
                 if view != 'all': await g.screenshot(path=str(OUT / f'{name}-{view}.png'))
         await g.evaluate('window.__sim.setSpeed(8)')
         await g.wait_for_function('!window.__sim.playing', timeout=60000)
-        got = await g.evaluate('''() => ({ title: title.textContent, sub: sub.textContent, note: scoreNote.textContent, dist: trueDist.textContent,
+        got = await g.evaluate('''() => ({ title: title.textContent, sub: sub.textContent, note: scoreNote.textContent, rule: rule.textContent, dist: trueDist.textContent,
           rows: [...document.querySelectorAll('#score tr')].map(r => [...r.querySelectorAll('td')].map(d => +d.textContent)),
           cmp: [...document.querySelectorAll('#compare section')].map(s => [...s.querySelectorAll('tbody tr')].map(r => [...r.children].map(c => c.textContent))),
           dumb: [...document.querySelectorAll('#dumb .row:not(.head) strong')].map(e => e.textContent), assume: [...document.querySelectorAll('#assume tbody tr')].map(r => [...r.children].slice(1).map(c => c.textContent)),
@@ -72,8 +72,10 @@ async def play(b, sem, w, h, vid, pick, guide='new'):
         fail = lambda a: f"{(a['n'] - a['success']) / a['n'] * 100:.1f}%"
         s = lambda k: [v[k]['success'], v[k]['falseArrival'], v[k]['notArrived']]
         want = {'success': '성공', 'falseArrival': '잘못된 도착', 'notArrived': '막힌 길' if run['reason'] == 'blocked' else '미도착'}[run['outcome']]
+        mine = 'oldAfter' if guide == 'old' else 'after'
         checks = {'제목': want in got['title'], '거리': f"{run['distM']:.2f} m" in got['sub'], '표': got['rows'] == [[*s(k), v[k]['within3m']] for k in ('oldBefore', 'oldAfter', 'before', 'after')],
-                  '3m': f"{v['after']['within3m']}회" in got['note'], '가로 넘침': got['ox'] <= 0, '비교표 잘림': not got['cut'], '가정 표시': got['evidence'], '3D 건물': got['three'],
+                  '3m': f"{('기존' if guide == 'old' else '개선')} 안내·보정 후: 3 m 이내 도착 {v[mine]['within3m']}회" in got['note'],
+                  '고른 규칙': (f"기존 안내·보정 후 {v[mine]['n']}회 전체는 가운데 값 {v[mine]['medianM']:.2f}" in got['rule'].replace('\u00a0', ' ')) == (guide == 'old'), '가로 넘침': got['ox'] <= 0, '비교표 잘림': not got['cut'], '가정 표시': got['evidence'], '3D 건물': got['three'],
                   '실패율': got['dumb'] == [fail(x['after']) for x in RES['variants']],
                   '가정 효과': got['assume'] == [[fail(x['oldAfter']), fail(x['after']), fail(RES['compare']['assume'][2 * i]['stats']), fail(RES['compare']['assume'][2 * i + 1]['stats'])] for i, x in enumerate(RES['variants'])],
                   '까닭표': got['cmp'][0] == [[f"{x['scene']} {x['label']}", *map(str, x['after']['stoppedAt'])] for x in RES['variants']],

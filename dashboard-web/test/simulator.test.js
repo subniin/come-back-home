@@ -85,7 +85,7 @@ test('통신 끊김 구간과 처음 보일 조건', () => {
   assert.ok(!cutAt(r, a - 1) && cutAt(r, a) && !cutAt(r, eventTime(r, '통신 다시 연결')));
   const min = Math.min(...results.variants.filter((v) => v.scene === 4).map((v) => v.after.success));
   assert.equal(firstVariant(results.variants, 4).after.success, min);
-  for (const v of results.variants) assert.ok(scoreNote(v).includes(`${v.after.within3m}회`));
+  for (const v of results.variants) for (const [g, s] of [['new', v.after], ['old', v.oldAfter]]) assert.ok(scoreNote(v, g).includes(`3 m 이내 도착 ${s.within3m}회`));
 });
 
 test('시뮬레이터의 보정 계산(C++)이 calibration.js와 같다', () => {
@@ -108,14 +108,35 @@ test('시뮬레이터의 보정 계산(C++)이 calibration.js와 같다', () => 
 });
 
 test('거리 글: 전체와 도착만을 나눠 적고, 장면 4·5는 고른 묶음을 밝힌다', () => {
-  for (const v of results.variants) {
-    const n = scoreNote(v);
-    assert.ok(n.includes(`${v.after.n}회 전체`));
-    if (v.after.arrivedMedianM != null) assert.ok(n.includes('도착을 알린'));
+  for (const v of results.variants) for (const [g, name, s] of [['new', '개선', v.after], ['old', '기존', v.oldAfter]]) {
+    const n = scoreNote(v, g);
+    assert.ok(n.startsWith(`${name} 안내·보정 후`));
+    assert.ok(n.includes(`${s.n}회 전체는 멈춘 자리에서 가운데 값 ${s.medianM.toFixed(2)}`));
+    if (s.arrivedMedianM != null) assert.ok(n.includes(`${s.success + s.falseArrival}회만`));
   }
-  for (const r of runs) {
-    const v = results.variants.find((x) => x.id === r.id);
-    assert.equal(pickNote(v, r).includes(`${v.after.n - v.after.noEvent}회만`), v.scene > 3);
+});
+
+test('시험을 고른 글: 개선 안내는 개선 안내의 전체와 견준다', () => {
+  const news = runs.filter((r) => r.guide === 'new');
+  assert.ok(news.length);
+  for (const r of news) {
+    const v = results.variants.find((x) => x.id === r.id), n = pickNote(v, r);
+    assert.ok(!n.includes('기존 안내') && n.includes(`${r.run + 1}번째`));
+    assert.equal(n.includes(`${v.after.n - v.after.noEvent}회만`), v.scene > 3);
+    if (v.scene > 3) assert.ok(n.includes(`전체의 ${(r.pick === 'median' ? v.after.medianM : v.after.p90M).toFixed(2)}`));
+    else assert.ok(n.includes('개선 안내·보정 후'));
+  }
+});
+
+test('시험을 고른 글: 기존 안내는 기존 안내의 전체와 견주고, 순위로 뽑은 것이 아님을 밝힌다', () => {
+  const olds = runs.filter((r) => r.guide === 'old');
+  assert.ok(olds.length);
+  for (const r of olds) {
+    const v = results.variants.find((x) => x.id === r.id), n = pickNote(v, r);
+    assert.ok(n.includes('순위로 뽑은 것이 아닙니다') && n.includes(`${r.run + 1}번째`));
+    assert.ok(n.includes(`이 시험은 ${r.distM.toFixed(2)}`));
+    assert.ok(n.includes(`기존 안내·보정 후 ${v.oldAfter.n}회 전체는 가운데 값 ${v.oldAfter.medianM.toFixed(2)}\u00a0m, 나쁜 쪽 10% ${v.oldAfter.p90M.toFixed(2)}`));
+    assert.ok(!n.includes('개선 안내·보정 후') && !n.includes('회만 줄 세워'));
   }
 });
 

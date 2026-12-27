@@ -81,10 +81,11 @@ export function firstVariant(variants, scene) {
   return variants.filter((v) => v.scene === scene).reduce((a, b) => (b.after.success < a.after.success ? b : a));
 }
 
-export function scoreNote(v) {
-  const a = v.after;
+/** guide: 화면에서 고른 안내('new' 개선, 'old' 기존). 그 안내의 보정 후 500회로 적는다 */
+export function scoreNote(v, guide = 'new') {
+  const a = guide === 'old' ? v.oldAfter : v.after;
   const arrived = a.success + a.falseArrival;
-  const out = [`개선 안내·보정 후: 3 m 이내 도착 ${a.within3m}회.`];
+  const out = [`${guide === 'old' ? '기존' : '개선'} 안내·보정 후: 3 m 이내 도착 ${a.within3m}회.`];
   if (arrived) out.push(`벨트가 도착을 알린 ${arrived}회만 보면 출발점까지 가운데 값 ${a.arrivedMedianM.toFixed(2)}\u00a0m.`);
   out.push(`미도착까지 넣은 ${a.n}회 전체는 멈춘 자리에서 가운데 값 ${a.medianM.toFixed(2)}\u00a0m, 나쁜 쪽 10% ${a.p90M.toFixed(2)}\u00a0m.`);
   if (v.gained || v.lost) out.push(`같은 사람끼리 보면 안내를 바꿔 새로 성공 ${v.gained}회, 오히려 실패 ${v.lost}회.`);
@@ -96,7 +97,11 @@ export function scoreNote(v) {
 /** 보여 주는 시험을 고른 규칙. 장면 4와 5는 표(전체)와 다른 묶음에서 고르므로 그 차이를 적는다 */
 export function pickNote(v, run) {
   const a = v.after, seat = run.pick === 'median' ? '가운데' : '나쁜 쪽 10% 자리';
-  const no = `자동으로 뽑은 ${run.run + 1}번째 시험입니다.${run.guide === 'old' ? ' 기존 안내는 같은 사람, 같은 난수로 다시 걸은 것입니다.' : ''}`;
+  if (run.guide === 'old') {
+    const o = v.oldAfter;
+    return `보여 주는 시험은 개선 안내에서 자동으로 뽑은 ${run.run + 1}번째 시험을 같은 사람, 같은 난수로 두고 기존 안내로 다시 걸은 것입니다. 기존 안내 안에서 순위로 뽑은 것이 아닙니다. 이 시험은 ${run.distM.toFixed(2)}\u00a0m, 기존 안내·보정 후 ${o.n}회 전체는 가운데 값 ${o.medianM.toFixed(2)}\u00a0m, 나쁜 쪽 10% ${o.p90M.toFixed(2)}\u00a0m입니다.`;
+  }
+  const no = `자동으로 뽑은 ${run.run + 1}번째 시험입니다.`;
   if (v.scene < 4) return `보여 주는 시험은 개선 안내·보정 후 ${a.n}회를 멈춘 자리에서 출발점까지 거리로 줄 세워 ${seat}에서 ${no}`;
   const all = run.pick === 'median' ? a.medianM : a.p90M;
   return `보여 주는 시험은 ${v.scene === 4 ? '끊김이' : 'BLOCK이'} 실제로 일어난 ${a.n - a.noEvent}회만 줄 세워 ${seat}에서 ${no} 결과의 거리는 ${a.n}회 전체로 셌기 때문에 이 시험의 ${run.distM.toFixed(2)}\u00a0m와 전체의 ${all.toFixed(2)}\u00a0m는 다를 수 있습니다.`;

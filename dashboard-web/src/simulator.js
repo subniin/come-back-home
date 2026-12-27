@@ -77,7 +77,7 @@ async function load(id) {
     d.append(el('span', `${name} 성공`), el('strong', pct(s.success, s.n)), bar);
     return d;
   }));
-  text('scoreNote', scoreNote(variant));
+  text('scoreNote', scoreNote(variant, guide));
   text('rule', `${SCENES[variant.scene - 1].about} ${pickNote(variant, run)}`);
   setPlaying(false);
 }
