@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parseHap, parseHapd } from '../src/lineProtocol.js';
 import { createStore } from '../src/store.js';
 import { describeNow } from '../src/copy.js';
-import { createSimulator } from '../src/replay.js';
+import { createSimulator } from './fakeSim.js';
 
 function liveStore() {
   const store = createStore();

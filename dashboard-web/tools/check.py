@@ -83,6 +83,7 @@ async def main():
             w, h = map(int, size.split('x'))
             async with sem:
                 ctx = await b.new_context(viewport={'width': w, 'height': h}, device_scale_factor=2 if w < 900 else 1, has_touch=w < 900)
+                await ctx.add_init_script(path=str(Path(__file__).with_name('fake_belt.js')))
                 g = await ctx.new_page()
                 errs, ext = [], []
                 g.on('console', lambda m: errs.append(m.text[:200]) if m.type == 'error' else None)
@@ -96,7 +97,7 @@ async def main():
                         await g.evaluate("(() => { const c = window.__cbh; c.store.setMode('live'); c.store.state.hadConnected = true; c.store.onDisconnect(); })()")
                         await g.click('#btnPresent'); await g.wait_for_timeout(300)
                     if mode not in ('off', 'warn'):
-                        await g.click('#btnSim')
+                        await g.click('#btnConnect'); await g.wait_for_function('window.__cbh.snapshot().connected')
                         await g.evaluate("""async () => { const c = window.__cbh; c.send('START'); await new Promise(r => setTimeout(r, 300));
                           for (const h of [0, 0, 90, 90, 0, 0, 270]) { c.send('SIM STEP ' + h + ' 2'); await new Promise(r => setTimeout(r, 120)); }
                           c.send('RETURN'); }""")

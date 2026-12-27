@@ -434,7 +434,7 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
     for (let i = 0; i < 8; i++) {
       const t = track[i];
       const el = chips[i];
-      // 약한 모터의 꼬리표는 좁은 화면에서 이웃 꼬리표와 겹치므로 생략한다. 벨트 아래 "양옆 약하게 진동 중" 줄과 제목 부제, 모터 목록이 글자로 말한다
+      // 약한 모터의 꼬리표는 좁은 화면에서 이웃 꼬리표와 겹치므로 생략한다. 벨트 아래 "양옆 약하게 진동 중" 줄과 제목 부제이 글자로 말한다
       const hideWeak = t.weak && canvas.clientWidth < 560;
       const text = active <= 2 && t.chip && !hideWeak ? `${STAGE_NAMES[i]} ${t.chip}` : '';
       if (el.textContent !== text) el.textContent = text;

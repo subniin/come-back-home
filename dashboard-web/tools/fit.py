@@ -38,12 +38,13 @@ async def one(p, b, name, w, h, font, zoom, present):
         ctx = await p.chromium.launch_persistent_context(str(d), channel='chrome', headless=True, args=ARGS, **opts)
     else:
         ctx = await b.new_context(**opts)
+        await ctx.add_init_script(path=str(Path(__file__).with_name('fake_belt.js')))
     g = await ctx.new_page(); errs = []
     g.on('pageerror', lambda e: errs.append(str(e))); g.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
     if zoom: await g.add_init_script(f"document.addEventListener('DOMContentLoaded', () => document.documentElement.style.zoom = '{zoom}')")
     await g.goto(URL)
     await g.wait_for_function('window.__cbh && window.__cbh.belt.state.status === "ok"', timeout=20000)
-    await g.evaluate("document.getElementById('btnSim').click()")
+    await g.click('#btnConnect'); await g.wait_for_function('window.__cbh.snapshot().connected')
     await g.evaluate("""async () => { const c = window.__cbh; c.send('START'); await new Promise(r => setTimeout(r, 300));
       for (const h of [0, 0, 90, 90, 0, 0, 270]) { c.send('SIM STEP ' + h + ' 2'); await new Promise(r => setTimeout(r, 120)); } c.send('RETURN'); }""")
     if present: await g.evaluate("document.getElementById('btnPresent').click()")
