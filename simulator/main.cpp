@@ -161,7 +161,7 @@ static int cmdRun(const char* inputs, const std::string& dir, const char* versio
     if (!i) {  // 보정 시험은 모든 장면에서 같다
       int out = 0, none = 0;
       for (const Result& r : a.r) { out += r.calExcluded; none += r.calNoLen || r.calNoHead; }
-      calibration = "{\"walks\":" + std::to_string(a.r.size() * (size_t)in["cal_walks"]) + ",\"excluded\":" + std::to_string(out) + ",\"noValue\":" + std::to_string(none) + "}";
+      calibration = "{\"walks\":" + std::to_string(a.r.size() * (size_t)(in["cal_walks"] + in["cal_slow_walks"])) + ",\"excluded\":" + std::to_string(out) + ",\"noValue\":" + std::to_string(none) + "}";
     }
     const Batch oa = many(oldGuide(v.c), v.in), oz = many(oldGuide(before), v.in);
     s += std::string(i ? ",\n" : "") + "{\"id\":" + jstr(v.id) + ",\"label\":" + jstr(v.label) + ",\"scene\":" + std::to_string(v.scene) + ",\"after\":" + stats(a, true) +
