@@ -3,7 +3,8 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { test } from 'node:test';
 import { analyzeTest, combineTests, recommendCommands } from '../src/calibration.js';
 import { createStore } from '../src/store.js';
-import { caption, COMPARE, cutAt, endTime, eventTime, firstVariant, frameIndex, pickNote, poseAt, SCENES, scoreNote, STOPPED } from '../src/simView.js';
+import { wallSegments } from '../src/building3d.js';
+import { assistNote, caption, COMPARE, cutAt, endTime, eventTime, failRate, firstVariant, frameIndex, pickNote, poseAt, SCENES, scoreNote, STOPPED } from '../src/simView.js';
 
 const dir = new URL('../sim/', import.meta.url);
 const read = (n) => JSON.parse(readFileSync(new URL(n, dir), 'utf8'));
@@ -13,10 +14,10 @@ const runs = readdirSync(dir).filter((n) => n.startsWith('run-')).map(read);
 test('결과 파일: 장면 5개, 표시, 횟수 합, 크기', () => {
   assert.deepEqual([...new Set(results.variants.map((v) => v.scene))], SCENES.map((s) => s.n));
   assert.equal(results.evidence, '가정 포함');
-  const all = [...results.variants.flatMap((v) => [v.after, v.before]), ...COMPARE.flatMap(([k]) => results.compare[k].map((r) => r.stats))];
+  const all = [...results.variants.flatMap((v) => [v.after, v.before, v.oldAfter, v.oldBefore]), ...[...COMPARE.map(([k]) => k), 'assume'].flatMap((k) => results.compare[k].map((r) => r.stats))];
   for (const s of all) assert.equal(s.success + s.falseArrival + s.notArrived, s.n);
   for (const v of results.variants) {
-    for (const s of [v.after, v.before]) {
+    for (const s of [v.after, v.oldAfter]) {
       assert.equal(s.points.length, s.n);
       assert.equal(s.stoppedAt.length, STOPPED.length);
       assert.equal(s.stoppedAt.reduce((x, y) => x + y), s.notArrived - s.blocked);
@@ -26,7 +27,9 @@ test('결과 파일: 장면 5개, 표시, 횟수 합, 크기', () => {
       assert.equal(s.points.filter((p) => p[2] === 0).length, s.success);
       for (const [x, y, o] of s.points) if (o === 0) assert.ok(Math.hypot(x, y) <= 1.51); // 소수 둘째 자리 반올림
     }
-    assert.equal(v.after.success - v.before.success, v.gained - v.lost);
+    assert.equal(v.after.success - v.oldAfter.success, v.gained - v.lost);
+    assert.equal(v.after.success - v.before.success, v.calGained - v.calLost);
+    assert.ok(Math.abs(failRate(v.after, 'success') - (v.after.falseArrival + v.after.notArrived) / 5) < 1e-9);
   }
   const bytes = readdirSync(dir).reduce((a, n) => a + statSync(new URL(n, dir)).size, 0);
   assert.ok(bytes < 2e6);
@@ -34,11 +37,11 @@ test('결과 파일: 장면 5개, 표시, 횟수 합, 크기', () => {
 
 test('막힌 길은 한 번도 성공으로 세지 않는다', () => {
   const v = results.variants.find((x) => x.scene === 5);
-  assert.equal(v.after.success + v.before.success, 0);
+  assert.equal(v.after.success + v.before.success + v.oldAfter.success + v.oldBefore.success, 0);
 });
 
-test('대표 시험: 조건마다 2회, 벨트 줄을 store가 읽고 끝 상태가 맞다', () => {
-  assert.equal(runs.length, results.variants.length * 2);
+test('대표 시험: 조건마다 2회씩 두 안내, 벨트 줄을 store가 읽고 끝 상태가 맞다', () => {
+  assert.equal(runs.length, results.variants.length * 4);
   for (const r of runs) {
     const store = createStore();
     store.setMode('sim');
@@ -50,7 +53,13 @@ test('대표 시험: 조건마다 2회, 벨트 줄을 store가 읽고 끝 상태
     assert.ok(Math.abs(Math.hypot(p.x, p.y) - r.distM) < 0.02, r.id);
     assert.ok(Number.isFinite(endTime(r)) && endTime(r) > eventTime(r, '복귀 시작'));
     const v = results.variants.find((x) => x.id === r.id);
-    if (r.pick === 'median' && !v.after.noEvent) assert.equal(r.distM, v.after.medianM);
+    if (r.pick === 'median' && r.guide === 'new' && !v.after.noEvent) assert.equal(r.distM, v.after.medianM);
+    const twin = runs.find((x) => x.id === r.id && x.pick === r.pick && x.guide !== r.guide);
+    assert.equal(twin.run, r.run); // 같은 사람
+    const back = frameIndex(r.frames, eventTime(r, '복귀 시작') - 200);
+    assert.deepEqual(twin.frames.slice(0, back), r.frames.slice(0, back)); // 들어갈 때는 똑같이 걷는다
+    assert.ok(r.route.length > 2 && Math.hypot(...r.route.at(-1)) < 0.01);
+    assert.equal(r.lines.some(([, s]) => s.startsWith('ASSIST,')) && r.guide === 'old', false);
   }
 });
 
@@ -71,7 +80,7 @@ test('재생 위치: 칸 찾기와 잇기', () => {
 });
 
 test('통신 끊김 구간과 처음 보일 조건', () => {
-  const r = runs.find((x) => x.id === 's4-corner-long' && x.pick === 'median');
+  const r = runs.find((x) => x.id === 's4-corner-long' && x.pick === 'median' && x.guide === 'new');
   const a = eventTime(r, '통신 끊김');
   assert.ok(!cutAt(r, a - 1) && cutAt(r, a) && !cutAt(r, eventTime(r, '통신 다시 연결')));
   const min = Math.min(...results.variants.filter((v) => v.scene === 4).map((v) => v.after.success));
@@ -108,4 +117,17 @@ test('거리 글: 전체와 도착만을 나눠 적고, 장면 4·5는 고른 �
     const v = results.variants.find((x) => x.id === r.id);
     assert.equal(pickNote(v, r).includes(`${v.after.n - v.after.noEvent}회만`), v.scene > 3);
   }
+});
+
+test('3D 벽: 합친 바닥의 바깥 테두리만 남고, 문과 복도 사이는 뚫려 있다', () => {
+  assert.equal(wallSegments([[0, 0, 2, 1]]).reduce((a, [x0, y0, x1, y1]) => a + x1 - x0 + y1 - y0, 0), 6);
+  const segs = wallSegments(results.building.floor);
+  const on = (x, y) => segs.some(([x0, y0, x1, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+  assert.ok(on(0, -1) && on(1, 5) && on(4, 11) && !on(9, 11) && !on(9, 10) && !on(21, 7) && !on(21, 11));
+  for (const r of runs) for (const [, x, y] of r.frames) assert.ok(results.building.floor.some((f) => x > f[0] && x < f[2] && y > f[1] && y < f[3]), r.id);
+});
+
+test('개선 안내의 짐작을 벨트 줄 그대로 4초 동안만 적는다', () => {
+  const r = { lines: [[1000, 'ASSIST,CORNER,wp=2'], [2000, 'GUIDE,dir=1']] };
+  assert.ok(assistNote(r, 1000).includes('모퉁이') && assistNote(r, 4999) && !assistNote(r, 5000) && !assistNote(r, 999));
 });

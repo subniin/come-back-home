@@ -200,6 +200,7 @@ class Person {
 enum class Outage { NONE, STRAIGHT, CORNER };
 struct Cond {
   bool roomA = false, walls = true, grope = true, calibrated = true, snap = true, block = false;
+  bool assist = false;  // 개선 복귀 안내(ASSIST ON)
   double scale = 1, outageS = 0;
   Outage outage = Outage::NONE;
 };
@@ -222,6 +223,7 @@ struct Trace {
   std::vector<Frame> frames;
   std::vector<Line> lines, events;
   std::vector<cal::Test> tests;  // 보정 시험
+  std::vector<Pt> route;         // 벨트가 되짚으려는 노드(벨트가 기록한 위치). 복귀 시작 때의 것
   std::vector<std::pair<Percept, Action>> person;
 };
 
@@ -286,6 +288,7 @@ class Runner {
     k_.begin(onMotor, onLog);
     k_.onCommand("TRACK ON", 0);
     k_.onCommand(c_.snap ? "SNAP ON" : "SNAP OFF", 0);
+    if (c_.assist) k_.onCommand("ASSIST ON", 0);
     if (c_.calibrated) calibrate();
     res_.stepLen = k_.stepLen();
     res_.headOff = k_.headOff();
@@ -434,6 +437,7 @@ class Runner {
     Person man(tr, Rng((uint64_t)in_["seed"], run_, 6));
     k_.onCommand("RETURN", t_);
     event("복귀 시작");
+    if (tr_) for (int i = 0; i < k_.guide().routeLen(); i++) { const GNode& n = k_.graph().node(k_.guide().routeAt(i)); tr_->route.push_back({n.x, n.y}); }
     const uint32_t t0 = t_;
     double ax = x_, ay = y_, side = 0;
     uint32_t at = t_, sideAt = 0;

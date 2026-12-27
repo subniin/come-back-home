@@ -7,8 +7,9 @@ using namespace sim;
 static int fails = 0;
 #define CHECK(cond, ...) do { bool ok_ = (cond); printf("  [%s] ", ok_ ? "PASS" : "FAIL"); printf(__VA_ARGS__); puts(""); fails += !ok_; } while (0)
 
-static Cond scene(int n) {
+static Cond scene(int n, bool assist = false) {
   Cond c;
+  c.assist = assist;
   if (n == 2) c.roomA = true;
   if (n == 4) { c.outage = Outage::CORNER; c.outageS = 15; }
   if (n == 5) c.block = true;
@@ -64,7 +65,7 @@ static std::string fakeCsv(int n, double grvShift) {
 struct FixedStep { bool on = false; bool update(float, uint32_t) { return on; } };
 static std::string squeeze(std::string s) { s.erase(std::remove_if(s.begin(), s.end(), [](char c) { return isspace((unsigned char)c); }), s.end()); return s; }
 /** 기록한 센서 값을 펌웨어 순서로 다시 넣어 벨트가 낸 줄을 돌려준다 */
-static std::vector<Line> asFirmware(const Trace& t) {
+static std::vector<Line> asFirmware(const Trace& t, bool assist) {
   Trace out;
   traceNow() = &out;
   clockNow() = 0;
@@ -73,6 +74,7 @@ static std::vector<Line> asFirmware(const Trace& t) {
   FixedStep stepDet;
   ctrl.begin(onMotor, onLog);
   for (const char* c : {"TRACK ON", "SNAP ON"}) ctrl.onCommand(c, 0);
+  if (assist) ctrl.onCommand("ASSIST ON", 0);
   auto feedImu = [&](float acc, float head, uint32_t now) { FEED_IMU };
   size_t e = 0;
   for (const Imu& s : t.imu) {
@@ -139,8 +141,8 @@ int main(int argc, char** argv) {
   puts("[5] 가상 사람은 벽과 막힌 길을 통과하지 않는다");
   for (int n = 1; n <= 5; n++) {
     int bad = 0, seen = 0;
-    for (int r = 0; r < 60; r++) { Trace t; simulate(scene(n), in, r, &t); bad += wallBreaks(t, scene(n)); seen += (int)t.frames.size(); }
-    CHECK(bad == 0, "장면 %d: 60회, 위치 %d개", n, seen);
+    for (int r = 0; r < 120; r++) { const Cond c = scene(n, r % 2); Trace t; simulate(c, in, r / 2, &t); bad += wallBreaks(t, c); seen += (int)t.frames.size(); }
+    CHECK(bad == 0, "장면 %d: 기존·개선 안내 60회씩, 위치 %d개", n, seen);
   }
   {
     Cond c;
@@ -153,9 +155,9 @@ int main(int argc, char** argv) {
   puts("[6] 가상 사람은 진동과 손끝만 쓴다");
   // Person은 Percept 말고는 받는 것이 없다. 기록해 둔 Percept만 새 사람에게 주었을 때 똑같이 움직이면,
   // 진짜 위치, 지도, 벨트의 추정 위치가 판단에 들어가지 않은 것이다
-  for (int n = 1; n <= 5; n++) {
+  for (bool assist : {false, true}) for (int n = 1; n <= 5; n++) {
     Trace t;
-    simulate(scene(n), in, 11, &t);
+    simulate(scene(n, assist), in, 11, &t);
     PersonTraits tr{in["recognition"], in["react_s"], in["react_sd"], in["turn_error_sd"], in["turn_rate"], in["grope_s"], true};
     Person twin(tr, Rng((uint64_t)in["seed"], 11, 6));
     bool ok = !t.person.empty();
@@ -163,7 +165,7 @@ int main(int argc, char** argv) {
       Action a = twin.act(p.first);
       ok = ok && a.turn == p.second.turn && a.side == p.second.side && a.walk == p.second.walk && a.grope == p.second.grope;
     }
-    CHECK(ok, "장면 %d: 판단 %zu번이 모두 같음", n, t.person.size());
+    CHECK(ok, "장면 %d, %s 안내: 판단 %zu번이 모두 같음", n, assist ? "개선" : "기존", t.person.size());
   }
   {
     PersonTraits tr{1, .5, 0, 0, 90, 2, true};
@@ -223,19 +225,19 @@ int main(int argc, char** argv) {
     size_t a = src.find("void feedImu("), z = src.find("\n}", a);
     if (a != std::string::npos) { a = src.find('{', a) + 1; body = src.substr(a, z - a); }
     CHECK(!body.empty() && squeeze(body) == squeeze(TEXT(FEED_IMU)), "비교에 쓰는 feedImu가 firmware/src/main.cpp와 글자까지 같음");
-    for (int n : {1, 4}) {
-      Cond c = scene(n);
+    for (bool assist : {false, true}) for (int n : {1, 4}) {
+      Cond c = scene(n, assist);
       c.calibrated = false;
       int diff = 0, lines = 0;
       for (int r = 0; r < 20; r++) {
         Trace t;
         simulate(c, in, r, &t);
-        std::vector<Line> fw = asFirmware(t);
+        std::vector<Line> fw = asFirmware(t, assist);
         lines += (int)fw.size();
         diff += fw.size() != t.lines.size();
         for (size_t i = 0; i < fw.size() && i < t.lines.size(); i++) diff += fw[i].t != t.lines[i].t || fw[i].s != t.lines[i].s;
       }
-      CHECK(!diff && lines > 1000, "장면 %d: 20회, 벨트가 낸 %d줄의 시각과 내용이 펌웨어 순서와 같음", n, lines);
+      CHECK(!diff && lines > 1000, "장면 %d, %s 안내: 20회, 벨트가 낸 %d줄의 시각과 내용이 펌웨어 순서와 같음", n, assist ? "개선" : "기존", lines);
     }
   }
 
@@ -309,6 +311,56 @@ int main(int argc, char** argv) {
   puts("[13] 미도착의 까닭 나누기");
   CHECK(stoppedAt(-.75, 11.4, 3) == 0 && stoppedAt(21, 12.75, 0) == 0 && stoppedAt(5, 11.25, 2) == 1 && stoppedAt(20.3, 9, 3) == 1 && stoppedAt(18.3, 6.7, 0) == 2 &&
         stoppedAt(7.3, 8, 3) == 2 && stoppedAt(.7, 1, 1) == 3 && stoppedAt(.7, 8, 1) == 4, "자리와 가리킨 쪽마다 정한 까닭");
+
+  puts("[14] 개선 안내(ASSIST)");
+  {
+    // 북쪽 10걸음, 동쪽 20걸음을 기록하고 되돌아가다 west걸음 뒤에 멈춘다. 멈춘 뒤 ms 동안 벨트가 낸 줄
+    auto stopAfter = [](int west, uint32_t ms, bool assist, bool turned = true) {
+      Trace out;
+      traceNow() = &out;
+      Controller k;
+      uint32_t t = 0;
+      auto idle = [&](float h, uint32_t d) { for (uint32_t e = t + d; t < e;) { t += DT; clockNow() = t; k.onHeading(h, t); k.tick(t); } };
+      auto walk = [&](float h, int n) { for (int i = 0; i < n; i++) { idle(h, 600); k.onStep(h, t); } };
+      k.begin(onMotor, onLog);
+      k.onCommand(assist ? "ASSIST ON" : "ASSIST OFF", 0);
+      k.onCommand("START", 0);
+      walk(0, 10); walk(90, 20);
+      k.onCommand("RETURN", t);
+      k.onCommand("ASSIST OFF", t);  // 복귀 중에는 거절해야 한다
+      walk(270, west);
+      out.lines.clear();
+      idle(turned ? 270.f : 180.f, ms);
+      traceNow() = nullptr;
+      std::string s;
+      for (const Line& l : out.lines) s += l.s + "\n";
+      return s + (k.assistOn() == assist ? "" : "바뀜");
+    };
+    auto has = [](const std::string& s, const char* w) { return s.find(w) != std::string::npos; };
+    CHECK(has(stopAfter(18, 5000, true), "ASSIST,CORNER"), "모퉁이 근처에서 앞을 보고 멈추면 모퉁이로 보고 다음 구간을 안내");
+    CHECK(has(stopAfter(8, 5000, true), "ASSIST,PROBE"), "구간 한가운데서 멈추면 옆으로 옮겨 찾게 함");
+    CHECK(!has(stopAfter(8, 3000, true), "ASSIST,"), "잠깐(3초) 멈춘 것은 막힘으로 보지 않음");
+    CHECK(!has(stopAfter(8, 9000, true, false), "ASSIST,"), "가리킨 쪽을 보고 있지 않으면 막힘으로 보지 않음");
+    CHECK(!has(stopAfter(18, 9000, false), "ASSIST,"), "끄면 아무것도 하지 않음");
+    CHECK(!has(stopAfter(3, 100, true), "바뀜"), "복귀 중에는 ASSIST OFF를 거절");
+    CHECK(!Controller().assistOn(), "벨트 기본값은 꺼짐");
+    int early = 0, coasted = 0;
+    for (int r = 0; r < 60; r++) {
+      Cond c = scene(4, true);
+      c.outage = Outage::STRAIGHT;
+      Trace t;
+      simulate(c, in, r, &t);
+      uint32_t a = 0, b = 0;
+      for (const Line& e : t.events) { if (e.s == "통신 끊김") a = e.t; if (e.s == "통신 다시 연결") b = e.t; }
+      if (!b) b = a + 15000;
+      for (const Line& l : t.lines) {
+        const bool cut = a && l.t > a && l.t < b;
+        early += cut && (!l.s.compare(0, 13, "PHASE,ARRIVED") || !l.s.compare(0, 5, "STEP,"));
+        coasted += cut && !l.s.compare(0, 11, "COAST,BEGIN");
+      }
+    }
+    CHECK(!early && coasted > 30, "끊긴 동안 위치만 이어 세고(%d회), 도착 알림과 STEP 줄은 내지 않음", coasted);
+  }
 
   printf(fails ? "\n%d개 실패\n" : "\nALL PASSED\n", fails);
   return fails != 0;
