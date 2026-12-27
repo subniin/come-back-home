@@ -209,7 +209,7 @@ static int cmdRun(const char* inputs, const std::string& dir, const char* versio
   open.calibrated = false;
   row("오차 없음", open, noErrors(in));
   auto only = [&](const char* label, std::vector<const char*> keys) { Inputs i = noErrors(in); for (const char* k : keys) i.v.at(k) = in[k]; row(label, open, i); };
-  { Inputs i = noErrors(in); i.v["return_ratio"] = in["s3_return_ratio"]; i.v["return_ratio_sd"] = in["return_ratio_sd"]; row("복귀 보폭이 짧아짐(장면 3)", open, i); }
+  { Inputs i = noErrors(in); i.v["return_ratio"] *= in["s3_return_ratio"]; i.v["return_ratio_sd"] = in["return_ratio_sd"]; row("복귀 보폭이 짧아짐(장면 3)", open, i); }
   { Inputs i = noErrors(in); i.v["miss_return"] = in["s3_miss_return"]; i.v["miss_entry"] = in["miss_entry"]; i.v["extra_step"] = in["extra_step"]; row("걸음 누락(장면 3)", open, i); }
   only("벨트 보폭 설정이 틀림", {"stride_mean", "stride_person_sd"});
   only("방향이 늘 같은 만큼 틀림", {"mount_deg", "session_deg_sd"});
