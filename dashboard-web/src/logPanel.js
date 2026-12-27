@@ -90,7 +90,7 @@ const fold = (title, form) => {
  * 테스트 로그 버튼과 기록 목록. 벨트에는 CAL·STATUS(조회)만 보낸다.
  * mode(): 지금 화면 모드, startState(): 시작 때 화면이 아는 상태, send(cmd): 명령 전송
  */
-export function createLogPanel({ $, mode, startState, send, warn }) {
+export function createLogPanel({ $, mode, startState, send, warn, onLogsChange = () => {} }) {
   const store = createLogStore(onTrouble);
   let cur = null; // 기록 중: { run, entries, t0, points, release, auto }
   const held = new Map(); // 끝났지만 아직 다 보관하지 못한 기록의 줄. 보관이 늦거나 실패해도 다시 저장할 수 있게
@@ -229,6 +229,7 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
     row.querySelector('details').open = true;
     row.querySelector('details').before(el('p', 'muted', '센싱 폰의 Android/data/com.comebackhome.sensor/files/logs 폴더에서 이 시각의 sensors.csv와 events.csv도 복사하세요.'));
     showSaved(run);
+    onLogsChange();
   }
 
   function save(run, entries) {
@@ -302,6 +303,7 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
       run.dirty = true;
       put(run);
       update();
+      onLogsChange();
     };
     const post = buildForm(FIELDS.filter((f) => f.post), edit);
     const pre = buildForm(PRE, edit);
@@ -321,6 +323,7 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
         if (!run.rev) unsaved--;
         li.remove();
         updateEmpty();
+        onLogsChange();
       }),
       button('그대로 두기', () => row.replaceChildren(saveBtn, del)),
     ));
@@ -397,6 +400,24 @@ export function createLogPanel({ $, mode, startState, send, warn }) {
 
   return {
     init,
+    /** 저장된 테스트 로그 전체를 { run, entries } 배열로 돌려준다(자동 보정 분석용). */
+    async listCalibrationData() {
+      let runs = [];
+      try {
+        runs = await store.listRuns();
+      } catch {
+        return [];
+      }
+      const out = [];
+      for (const run of runs) {
+        if (run.removed || run.durationMs == null) continue;
+        try {
+          const entries = held.get(run.id) || await store.entries(run.id);
+          out.push({ run, entries });
+        } catch { /* 읽지 못한 기록은 건너뛴다 */ }
+      }
+      return out;
+    },
     get recording() {
       return !!cur;
     },

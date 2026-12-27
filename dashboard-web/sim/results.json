@@ -1,4 +1,4 @@
-{"format":"cbh-sim-results/1","source":"sim","evidence":"가정 포함","coreTree":"329afee",
+{"format":"cbh-sim-results/1","source":"sim","evidence":"가정 포함","coreTree":"1122af0",
 "inputs":[{"key":"runs","value":500,"unit":"회","source":"기준","note":"조건마다 걷는 횟수"},
 {"key":"seed","value":20261223,"unit":"-","source":"기준","note":"난수 번호. 같으면 결과도 같다"},
 {"key":"success_m","value":1.5,"unit":"m","source":"기준","note":"도착 알림이 있고 진짜 위치가 출발점에서 이 거리 이내면 성공"},

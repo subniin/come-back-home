@@ -142,6 +142,17 @@
             <button type="button" class="btn small" data-cmd="CAL">현재 값 읽기(CAL)</button>
             <button type="button" class="btn small" data-cmd="CAL RESET">초기화(CAL RESET)</button>
           </div>
+          <h3>테스트 로그 자동 보정 제안 <span class="sub">실제(LIVE) 기록 중 줄자 거리가 입력된 로그로 계산</span></h3>
+          <p id="calLogRec" class="cal-rec muted">저장된 테스트 로그를 불러오는 중...</p>
+          <div class="row">
+            <button type="button" id="btnCalFromLogs" class="btn small">로그에서 다시 계산</button>
+            <button type="button" id="btnCalApplyLogs" class="btn small primary" disabled>로그 권장값 적용</button>
+          </div>
+          <details id="calLogDetail" hidden>
+            <summary>포함·제외된 로그 보기</summary>
+            <ul id="calLogList" class="cal-history"></ul>
+          </details>
+          <p class="muted">HEADOFF는 센싱 앱을 켤 때마다 달라지므로 여기서는 보폭(STEPLEN)만 누적 계산합니다. 적용은 대기(IDLE) 상태에서만 됩니다.</p>
         </section>
         <section>
           <h3>테스트 이력 <span class="sub">체크한 테스트를 합산해 권장값을 만듭니다</span></h3>

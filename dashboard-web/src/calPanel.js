@@ -1,4 +1,4 @@
-import { analyzeTest, combineTests, createTestCollector, parseCal, recommendCommands } from './calibration.js';
+import { analyzeTest, combineTests, createTestCollector, parseCal, recommendCommands, summarizeLogRuns } from './calibration.js';
 
 const KEY = 'cbh.calibration.history.v1';
 const MAX_HISTORY = 30;
@@ -30,12 +30,15 @@ const num = (el) => (el.value.trim() === '' ? null : Number(el.value));
 const f = (v, d, unit = '') => (v == null || !Number.isFinite(v) ? '-' : `${v.toFixed(d)}${unit}`);
 
 /** 보정 패널. 이미 받은 줄(ingest)과 명령 전송(send)만 쓰고 BLE 연결부는 건드리지 않는다. */
-export function createCalPanel({ $, send, warn, onTestBegin }) {
+export function createCalPanel({ $, send, warn, onTestBegin, loadLogRuns = async () => [] }) {
   const collector = createTestCollector();
   let history = loadHistory();
   let cur = null; // { id, lines, saved }
   let cal = null; // 펌웨어가 알려 준 { steplen, headoff }
   let preview = null;
+  let logPreview = []; // 테스트 로그 누적 분석 권장 명령
+  let logSummary = null;
+  let canSend = false;
 
   function inputs() {
     return {
@@ -131,6 +134,48 @@ export function createCalPanel({ $, send, warn, onTestBegin }) {
     $('calTestState').textContent = text;
   }
 
+  function renderLogSummary() {
+    const rec = $('calLogRec');
+    const detail = $('calLogDetail');
+    const list = $('calLogList');
+    const applyBtn = $('btnCalApplyLogs');
+    if (!rec || !list || !applyBtn) return;
+    if (!logSummary || !logSummary.total) {
+      rec.classList.remove('ready');
+      rec.textContent = '저장된 테스트 로그가 없습니다. 실제 테스트를 기록하고 줄자 거리를 입력하면 자동으로 보폭 권장값을 계산합니다.';
+      if (detail) detail.hidden = true;
+      applyBtn.disabled = true;
+      return;
+    }
+    const { used, excluded, combined, commands, meanDistErrPct } = logSummary;
+    rec.classList.toggle('ready', commands.length > 0);
+    rec.textContent = commands.length
+      ? `${commands.join('  ·  ')}  (포함 ${used.length}건 · 제외 ${excluded.length}건${combined.steplenStd != null ? ` · 보폭 표준편차 ${combined.steplenStd.toFixed(3)}` : ''}${meanDistErrPct != null ? ` · 평균 거리 오차 ${meanDistErrPct >= 0 ? '+' : ''}${meanDistErrPct.toFixed(1)}%` : ''})`
+      : `권장값을 계산할 수 있는 실제(LIVE) 보정 로그가 없습니다. (전체 ${logSummary.total}건 중 제외 ${excluded.length}건)`;
+    const items = [
+      ...used.map((u) => {
+        const li = document.createElement('li');
+        li.textContent = `[포함] ${u.course || u.kind || '기록'} · ${u.result.steps}걸음 · 실제 ${f(u.result.trueDistance, 2, 'm')} · 오차 ${f(u.result.distErrPct, 1, '%')} · 권장 보폭 ${f(u.result.steplenNew, 3, 'm')}`;
+        return li;
+      }),
+      ...excluded.map((e) => {
+        const li = document.createElement('li');
+        li.textContent = `[제외] ${e.course || e.kind || '기록'} — ${e.reason}`;
+        return li;
+      }),
+    ];
+    setList(list, items);
+    if (detail) detail.hidden = items.length === 0;
+    applyBtn.disabled = !canSend || !commands.length;
+  }
+
+  async function refreshFromLogs() {
+    const records = await loadLogRuns();
+    logSummary = summarizeLogRuns(records);
+    logPreview = logSummary.commands;
+    renderLogSummary();
+  }
+
   return {
     /** 받은 줄 하나. 시작·끝 이벤트와 CAL 값을 챙긴다. */
     ingest(line) {
@@ -179,10 +224,13 @@ export function createCalPanel({ $, send, warn, onTestBegin }) {
       setState('테스트 전. 시작을 누르면 벨트의 경로 기록이 새로 시작되고, 테스트 로그도 함께 기록됩니다.');
     },
     render,
+    refreshFromLogs,
     setAvailable(can) {
+      canSend = can;
       $('btnTestBegin').disabled = !can;
       $('btnTestEnd').disabled = !can;
       $('btnCalApply').disabled = !can || !(preview && preview.length);
+      if ($('btnCalApplyLogs')) $('btnCalApplyLogs').disabled = !can || !logPreview.length;
     },
     init() {
       $('btnTestBegin').onclick = () => {
@@ -216,6 +264,12 @@ export function createCalPanel({ $, send, warn, onTestBegin }) {
         for (const cmd of preview || []) await send(cmd);
         send('CAL');
       };
+      if ($('btnCalFromLogs')) $('btnCalFromLogs').onclick = () => refreshFromLogs();
+      if ($('btnCalApplyLogs')) $('btnCalApplyLogs').onclick = async () => {
+        for (const cmd of logPreview) await send(cmd);
+        send('CAL');
+      };
+      refreshFromLogs();
       $('btnCalClear').onclick = () => {
         history = [];
         saveHistory(history);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  analyzeTest, combineTests, createTestCollector, parseCal, parseTestSum, recommendCommands, wrap180,
+  analyzeLogRun, analyzeTest, combineTests, createTestCollector, parseCal, parseTestSum, recommendCommands, summarizeLogRuns, wrap180,
 } from '../src/calibration.js';
 
 /** 진짜 보폭 0.7 m, 진짜 방향 trueHead로 n걸음 걸은 로그. 센서 오차: 보폭 ×1.2, 헤딩 +15°. */
@@ -256,4 +256,43 @@ test('same-timestamp STEP batches (median gap 0) are not gap outliers', () => {
   assert.equal(r.gapOutliers, 0);
   assert.equal(combineTests([r]).excluded, 0);
   assert.deepEqual(recommendCommands(combineTests([r])), ['STEPLEN 0.700', 'HEADOFF 0.0']);
+});
+
+test('analyzeLogRun & summarizeLogRuns compute STEPLEN from accumulated live test logs', () => {
+  // 1) 일반 테스트 로그(TESTSUM 없음): CAL + STEP 20개, 실제 14m -> 권장 보폭 0.700, 적용 0.840 대비 오차 +20%
+  const normalEntries = [
+    { t: 0, line: 'CAL,steplen=0.840,headoff=0.0' },
+    ...Array.from({ length: 20 }, (_, i) => ({ t: (i + 1) * 600, line: `STEP,${(i + 1) * 600},0,${((i + 1) * 0.84).toFixed(2)},90.0` })),
+  ];
+  const normalRun = { id: 'live-1', source: 'live', info: { kind: '직선', course: 'S14', distanceM: 14, purpose: '보정용' } };
+  const r1 = analyzeLogRun(normalRun, normalEntries);
+  assert.equal(r1.used, true);
+  assert.ok(Math.abs(r1.result.steplenNew - 0.7) < 0.005);
+  assert.ok(Math.abs(r1.result.distErrPct - 20) < 0.5);
+  assert.equal(r1.result.headoffNew, null);
+
+  // 2) TESTSUM이 있는 보정 테스트 로그: 실제 7m, 10걸음 -> 권장 보폭 0.700
+  const sumEntries = synth({ n: 10, applied: { steplen: 0.77, headoff: 0 }, id: 's1' }).map((line, i) => ({ t: i * 100, line }));
+  const sumRun = { id: 'live-2', source: 'live', info: { kind: '직선', course: 'S7', distanceM: 7, purpose: null } };
+  const r2 = analyzeLogRun(sumRun, sumEntries);
+  assert.equal(r2.used, true);
+  assert.ok(Math.abs(r2.result.steplenNew - 0.7) < 0.005);
+
+  // 3) 제외 대상: SIM, 검증용, 거리 미입력
+  const simRec = { run: { id: 'sim-1', source: 'sim', info: { kind: '직선', distanceM: 14 } }, entries: normalEntries };
+  const valRec = { run: { id: 'val-1', source: 'live', info: { kind: '직선', distanceM: 14, purpose: '검증용' } }, entries: normalEntries };
+  const noDistRec = { run: { id: 'nd-1', source: 'live', info: { kind: '직선', distanceM: null } }, entries: normalEntries };
+
+  const summary = summarizeLogRuns([
+    { run: normalRun, entries: normalEntries },
+    { run: sumRun, entries: sumEntries },
+    simRec,
+    valRec,
+    noDistRec,
+  ]);
+  assert.equal(summary.total, 5);
+  assert.equal(summary.used.length, 2);
+  assert.equal(summary.excluded.length, 3);
+  assert.deepEqual(summary.commands, ['STEPLEN 0.700']);
+  assert.ok(Math.abs(summary.meanDistErrPct - 15) < 0.5);
 });

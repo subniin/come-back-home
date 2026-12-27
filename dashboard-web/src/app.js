@@ -114,9 +114,16 @@ tlog = createLogPanel({
   startState: () => ({ connected: commandsAvailable(), phase: store.state.phase, phaseStale: store.state.phaseStale }),
   send: sendCommand,
   warn,
+  onLogsChange: () => cal?.refreshFromLogs(),
 });
 tlog.init();
-cal = createCalPanel({ $, send: sendCommand, warn, onTestBegin: () => tlog.testBegin() });
+cal = createCalPanel({
+  $,
+  send: sendCommand,
+  warn,
+  onTestBegin: () => tlog.testBegin(),
+  loadLogRuns: () => tlog.listCalibrationData(),
+});
 cal.init();
 
 // ---- 캔버스 ----

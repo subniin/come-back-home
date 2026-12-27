@@ -211,3 +211,88 @@ export function recommendCommands(combined) {
   if (combined.headoff != null) cmds.push(`HEADOFF ${combined.headoff.toFixed(1)}`);
   return cmds;
 }
+
+// ---- 저장된 테스트 로그(IndexedDB / JSONL) 자동 보정 분석 ----
+function checkGapOutliers(steps) {
+  if (steps.length < 3) return { gapIntervals: 0, gapOutliers: 0 };
+  const dts = steps.slice(1).map((s, i) => s.t - steps[i].t);
+  const med = median(dts);
+  return {
+    gapIntervals: dts.length,
+    gapOutliers: med > 0 ? dts.filter((d) => d > 1.5 * med || d < 0.5 * med).length : 0,
+  };
+}
+
+/**
+ * 테스트 로그 한 건({ run, entries })을 보정 분석 결과로 바꾼다.
+ * TESTSUM이 있으면 기존 analyzeTest를 그대로 쓰고, 없으면 STEP·CAL·info.distanceM으로 보폭을 계산한다.
+ * 헤딩 오프셋(HEADOFF)은 센싱 앱 세션마다 달라지고 로그 info에 실제 진행 방향이 없어 자동 계산하지 않는다.
+ */
+export function analyzeLogRun(run, entries = []) {
+  const info = run?.info || {};
+  const label = run?.id || '?';
+  const lines = entries.filter((e) => e && e.line != null).map((e) => e.line);
+  const base = { id: label, source: run?.source ?? null, kind: info.kind ?? null, course: info.course ?? null, purpose: info.purpose ?? null, used: false, reason: null, result: null };
+
+  if (run?.source !== 'live') return { ...base, reason: '실제(LIVE) 기록이 아님(SIM 제외)' };
+  if (info.purpose === '검증용') return { ...base, reason: '검증용 기록(보정 합산 제외)' };
+  const trueDistanceM = Number(info.distanceM);
+  if (!Number.isFinite(trueDistanceM) || trueDistanceM <= 0) return { ...base, reason: '줄자로 잰 거리(distanceM) 미입력' };
+
+  const hasSum = lines.some((l) => parseTestSum(l) != null);
+  const pathShape = info.kind === '직선' ? 'straight' : 'other';
+  let result;
+  if (hasSum) {
+    result = analyzeTest({ lines, trueDistanceM, pathShape });
+  } else {
+    const steps = lines.map(parseStep).filter(Boolean);
+    const calLine = lines.map(parseCal).find((c) => c && 'steplen' in c && 'headoff' in c) || null;
+    const { gapIntervals, gapOutliers } = checkGapOutliers(steps);
+    result = {
+      id: label, notes: [], applied: calLine ? { steplen: calLine.steplen, headoff: calLine.headoff } : null,
+      measuredDist: null, trueDistance: trueDistanceM, distErrPct: null, endErrM: null,
+      steps: steps.length, headingMean: null, headingStd: null, headingOffsetErr: null,
+      gapIntervals, gapOutliers, steplenNew: null, headoffNew: null, weight: 0,
+    };
+    if (gapOutliers) result.notes.push(`걸음 간격 이상치 ${gapOutliers}개(걸음 누락·중복 의심): 합산에서 제외`);
+    if (steps.length) {
+      result.headingMean = circMean(steps.map((s) => s.heading));
+      result.headingStd = circStd(steps.map((s) => s.heading));
+    }
+    if (steps.length === 0) {
+      result.notes.push('STEP 줄 없음: 보폭을 계산할 수 없습니다');
+    } else {
+      if (calLine && Number.isFinite(calLine.steplen) && calLine.steplen > 0) {
+        result.measuredDist = steps.length * calLine.steplen;
+        result.distErrPct = ((result.measuredDist - trueDistanceM) / trueDistanceM) * 100;
+      }
+      const v = trueDistanceM / steps.length;
+      if (v < STEPLEN_MIN || v > STEPLEN_MAX) {
+        result.notes.push(`계산된 보폭 ${v.toFixed(3)} m가 허용 범위(${STEPLEN_MIN}~${STEPLEN_MAX}) 밖입니다`);
+      } else {
+        result.steplenNew = v;
+        result.weight = trueDistanceM;
+      }
+    }
+  }
+
+  if (result.gapOutliers > 0) return { ...base, result, reason: `걸음 간격 이상치 ${result.gapOutliers}개` };
+  if (result.steplenNew == null) return { ...base, result, reason: result.notes[0] || '보폭 계산 불가' };
+  return { ...base, result, used: true };
+}
+
+/** 저장된 여러 테스트 로그를 한꺼번에 분석해 합산 권장값과 포함/제외 내역을 돌려준다. */
+export function summarizeLogRuns(records = []) {
+  const used = [];
+  const excluded = [];
+  for (const rec of records) {
+    const item = analyzeLogRun(rec.run, rec.entries);
+    if (item.used) used.push(item);
+    else excluded.push(item);
+  }
+  const combined = combineTests(used.map((u) => u.result));
+  const commands = recommendCommands(combined);
+  const errs = used.map((u) => u.result.distErrPct).filter((v) => Number.isFinite(v));
+  const meanDistErrPct = errs.length ? errs.reduce((a, b) => a + b, 0) / errs.length : null;
+  return { total: records.length, used, excluded, combined, commands, meanDistErrPct };
+}
