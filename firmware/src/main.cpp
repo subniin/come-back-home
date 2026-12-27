@@ -38,7 +38,7 @@ static const uint8_t SWITCH_PINS[4] = {18, 19, 21, 22};
 
 Controller   ctrl;
 StepDetector stepDet;
-StepHeading  stepHead;  // 걸음마다 직전 1걸음 헤딩 평균을 넘긴다
+StepHeading  stepHead;  // 걸음마다 직전 2걸음 헤딩 평균을 넘긴다
 
 BLEServer*         bleServer = nullptr;
 BLECharacteristic* txChar = nullptr;
