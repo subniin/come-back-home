@@ -75,7 +75,8 @@ class Controller {
   void calChanged();
   void reportHeading(uint32_t now);
   bool calBusy(const char* cmd, bool testBegin);
-  void assistEvent(ReturnAssist::Event e);
+  void assistEvent(ReturnAssist::Event e, uint32_t now);
+  bool silent(uint32_t now) const { return now - lastImuMs_ >= cfg::COAST_AFTER_MS; }  // 센서가 끊김. 이어 세는 중인지와 무관하다
   void coast(uint32_t now);
   float remainingM() const { return assistOn_ ? assist_.remainingM(x_, y_) : guide_.remainingM(x_, y_); }
 

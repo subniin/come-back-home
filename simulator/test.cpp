@@ -104,6 +104,10 @@ int main(int argc, char** argv) {
     c.block = false;
     Result r = simulate(c, zero, 0);
     CHECK(r.outcome == Outcome::SUCCESS, "장면 %d: %s, 진짜 거리 %.2f m", n, r.reason, r.dist);
+    c.assist = true;
+    int ok = 0;
+    for (int i = 0; i < 100; i++) ok += simulate(c, zero, i).outcome == Outcome::SUCCESS;
+    CHECK(ok == 100, "장면 %d, 개선 안내: 100회 중 %d회 성공", n, ok);
   }
 
   puts("[2] 방해를 넣으면 그 일이 실제로 일어난다");
@@ -344,6 +348,33 @@ int main(int argc, char** argv) {
     CHECK(!has(stopAfter(18, 9000, false), "ASSIST,"), "끄면 아무것도 하지 않음");
     CHECK(!has(stopAfter(3, 100, true), "바뀜"), "복귀 중에는 ASSIST OFF를 거절");
     CHECK(!Controller().assistOn(), "벨트 기본값은 꺼짐");
+    // 북쪽 10걸음을 기록하고 되돌아가다 back걸음 뒤 stand ms 서 있고, cut ms 끊겼다가, 방향만 after ms 들어온다(걸음 없음)
+    auto cutOff = [](int back, uint32_t stand, uint32_t cut, uint32_t after) {
+      Trace out;
+      traceNow() = &out;
+      Controller k;
+      uint32_t t = 0;
+      auto idle = [&](float h, uint32_t d, bool linked = true) { for (uint32_t e = t + d; t < e;) { t += DT; clockNow() = t; if (linked) k.onHeading(h, t); k.tick(t); } };
+      auto walk = [&](float h, int n) { for (int i = 0; i < n; i++) { idle(h, 600); k.onStep(h, t); } };
+      k.begin(onMotor, onLog);
+      k.onCommand("ASSIST ON", 0);
+      k.onCommand("START", 0);
+      walk(0, 10);
+      k.onCommand("RETURN", t);
+      walk(180, back);
+      idle(180, stand);
+      out.lines.clear();
+      idle(180, cut, false);
+      idle(180, after);
+      traceNow() = nullptr;
+      std::string s;
+      for (const Line& l : out.lines) s += l.s + "\n";
+      return s;
+    };
+    const std::string stood = cutOff(8, 2000, 10000, 0), passed = cutOff(5, 0, 10000, 1000);
+    CHECK(!has(stood, "ARRIVED") && !has(stood, "ASSIST,"), "출발점 근처에 서 있다가 끊기면 도착도 막힘도 짐작하지 않음");
+    CHECK(has(passed, "COAST,BEGIN") && has(passed, "COAST,END") && !has(passed, "ARRIVED"), "이어 센 위치만으로는 다시 연결된 순간에도 도착이라 하지 않음");
+    CHECK(has(cutOff(5, 0, 10000, 5000), "ARRIVED"), "다시 연결된 뒤 출발점 근처에서 실제로 멈춰 있으면 도착을 알림");
     int early = 0, coasted = 0;
     for (int r = 0; r < 60; r++) {
       Cond c = scene(4, true);

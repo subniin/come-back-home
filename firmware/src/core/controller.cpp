@@ -112,7 +112,7 @@ void Controller::onStep(float h, uint32_t now) {
     rec_.onStep(px, py, x_, y_, sh);
     if (rec_.full()) logf("WARN,graph full - 노드/간선 한도 초과");
   }
-  if (assist) assistEvent(assist_.onStep(stepLen_, heading_, x_, y_, now));
+  if (assist) assistEvent(assist_.onStep(stepLen_, heading_, x_, y_, now), now);
   if (track_) logf("STEP,%lu,%.2f,%.2f,%.1f", (unsigned long)now, x_, y_, sh);
   if (phase_ == Phase::RETURNING) {
     // 누적 오차 보정: 실제로 꺾은 지점이 기록된 모퉁이 근처면 위치를 그 모퉁이 기준으로 맞춤
@@ -192,7 +192,7 @@ void Controller::updateGuidance(uint32_t now) {
   lastGuideMs_ = now;
   if (phase_ != Phase::RETURNING) return;
   if (assistOn_) {
-    assistEvent(assist_.update(heading_, x_, y_, now, coasting_));
+    assistEvent(assist_.update(heading_, x_, y_, now, silent(now)), now);
     if (phase_ == Phase::RETURNING) setGuideDir(assist_.dir());
     return;
   }
@@ -203,12 +203,12 @@ void Controller::updateGuidance(uint32_t now) {
   else                                          setGuideDir(dir);
 }
 
-void Controller::assistEvent(ReturnAssist::Event e) {
+void Controller::assistEvent(ReturnAssist::Event e, uint32_t now) {
   using E = ReturnAssist::Event;
   guide_.setRouteIndex(assist_.routeIndex());
   if (e == E::CORNER || e == E::PROBE || e == E::FOUND)
     logf("ASSIST,%s,wp=%d", e == E::CORNER ? "CORNER" : e == E::PROBE ? "PROBE" : "FOUND", guide_.nextWaypoint());
-  if (e == E::ARRIVED && !coasting_) finish(Phase::ARRIVED);  // 센서가 끊긴 동안 센 걸음만으로는 도착이라고 하지 않는다
+  if (e == E::ARRIVED && !silent(now)) finish(Phase::ARRIVED);  // 센서가 끊긴 동안 센 걸음만으로는 도착이라고 하지 않는다
   if (e == E::LOST) handleBlocked("search");
 }
 
@@ -216,17 +216,18 @@ void Controller::assistEvent(ReturnAssist::Event e) {
 // "앞"이 울리는 동안만 센다. STEP은 보고하지 않는다
 void Controller::coast(uint32_t now) {
   if (!coasting_) {
-    if (!lastImuMs_ || now - lastImuMs_ < cfg::COAST_AFTER_MS || !stepGapMs_ || lastImuMs_ - lastStepMs_ > cfg::STEP_HEADING_GAP_MS) return;
+    if (!lastImuMs_ || !silent(now) || !stepGapMs_ || lastImuMs_ - lastStepMs_ > cfg::STEP_HEADING_GAP_MS) return;
     coasting_ = true;
     coastMs_ = lastStepMs_ + stepGapMs_;
     logf("COAST,BEGIN,%.2f,%.2f", x_, y_);
   }
-  while (now >= coastMs_ && now - lastImuMs_ <= cfg::COAST_MAX_MS && phase_ == Phase::RETURNING) {
+  // 출발점 바로 앞에서 멈춘다: 도착은 센서가 돌아온 뒤 실제 걸음이나 멈춤으로만 정한다
+  while (now >= coastMs_ && remainingM() > cfg::ASSIST_FINISH_M + 2 * stepLen_ && now - lastImuMs_ <= cfg::COAST_MAX_MS && phase_ == Phase::RETURNING) {
     if (guideDir_ != 0) return;  // 꺾을 자리: 제대로 돌았는지 알 수 없으므로 위치를 더 옮기지 않고 센서를 기다린다
     coastMs_ += stepGapMs_;
     x_ += stepLen_ * sinf(heading_ * DEG2RAD);
     y_ += stepLen_ * cosf(heading_ * DEG2RAD);
-    assistEvent(assist_.onStep(stepLen_, heading_, x_, y_, now));
+    assistEvent(assist_.onStep(stepLen_, heading_, x_, y_, now), now);
     updateGuidance(now);
   }
 }
