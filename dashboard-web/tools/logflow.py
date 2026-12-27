@@ -179,7 +179,9 @@ async def wide(b, errs):
         await g.evaluate("window.__belt.setPhase('IDLE')"); await g.click('#btnLog'); await g.click('#btnTestBegin'); await g.wait_for_timeout(50); await g.click('#btnTestEnd'); await g.wait_for_timeout(800)
         ok('직접 켠 로그는 보정 종료에도 계속', await g.inner_text('#btnLog') == '로그 기록 멈춤')
         for _ in range(20): await g.evaluate('window.__belt.walk(300)')
-        _, h, rows, _ = await saving(g, lambda: g.click('#btnSim'))
+        other = OUT / 'other.jsonl'; other.write_text('{"source":"live"}\n{"t":0,"line":"PHASE,IDLE"}\n', encoding='utf8')
+        await g.set_input_files('#replayFile', str(other)); await g.wait_for_timeout(100)
+        _, h, rows, _ = await saving(g, lambda: g.evaluate('btnReplay.click()'))
         ok('모드 전환 때 저장, 걸음 6000개 안 잘림', h['counts']['steps'] == 6000 and h['source'] == 'live', h['counts'])
         # 브라우저 보관에서 다시 내려받아도 같은 내용(1만 8천 줄을 한꺼번에 넣었으므로 다 쓸 때까지 기다린다)
         ms = await g.evaluate("""async (n) => { const t = performance.now(); const db = await new Promise((ok) => { const r = indexedDB.open('cbh.testlog'); r.onsuccess = () => ok(r.result); });
@@ -189,19 +191,18 @@ async def wide(b, errs):
         await g.reload(); await g.wait_for_function("document.querySelectorAll('#logList li').length === 2")
         _, h2, rows2, _ = await saving(g, lambda: g.locator('#logList li').first.locator('.row button').first.click())
         ok('보관본에서 다시 내려받기', rows2 == rows, (len(rows), len(rows2)))
-        await g.click('#btnSim'); await g.click('#btnLog'); await g.evaluate("window.__cbh.send('SIM STEP 0 3')")
+        await g.click('#btnConnect'); await g.wait_for_function('window.__cbh.snapshot().connected'); await g.click('#btnLog'); await g.evaluate('window.__belt.walk(3)')
         # 보관된 줄이 모자라면 다시 저장할 때 알린다
         await g.evaluate("""() => new Promise((ok) => { const r = indexedDB.open('cbh.testlog'); r.onsuccess = () => { const t = r.result.transaction('entries', 'readwrite'); const s = t.objectStore('entries');
           s.getAllKeys().onsuccess = (e) => { for (const k of e.target.result.filter((k) => k[1] > 5000 && k[1] < 5100)) s.delete(k); }; t.oncomplete = ok; }; })""")
         _, hp, _, _ = await saving(g, lambda: g.locator('#logList li').first.locator('.row button').first.click())
         ok('모자란 보관본을 알림', hp['missing'] == {'possible': True, 'lines': 99} and '남아 있어요' in (await g.inner_text('#warnBanner') or await g.wait_for_function("warnBanner.textContent") and await g.inner_text('#warnBanner')))
-        n, h, _, _ = await saving(g, lambda: g.click('#btnLog')); ok('시뮬레이션 표시', n.endswith('_기타_01_SIM.jsonl') and h['source'] == 'sim', n)
         await ctx.close()
 
 # 브라우저 보관이 막혀도 파일은 저장된다
 async def nostore(b, errs):
         ctx = await ctx_of(b, 390, 844); await ctx.add_init_script("Object.defineProperty(window, 'indexedDB', { value: { open() { throw new Error('막힘'); } } })")
-        g = await new_page(ctx, errs); await g.click('#btnSim'); await g.click('#btnLog'); await g.evaluate("window.__cbh.send('SIM STEP 0 4')")
+        g = await new_page(ctx, errs); await g.click('#btnConnect'); await g.wait_for_function('window.__cbh.snapshot().connected'); await g.click('#btnLog'); await g.evaluate('window.__belt.walk(4)')
         await g.wait_for_function("warnBanner.textContent.includes('보관하지 못했어요')", timeout=8000); ok('보관 실패를 알림', True)
         _, h, _, _ = await saving(g, lambda: g.click('#btnLog')); ok('보관 실패여도 파일 저장', h['counts']['steps'] == 4 and h['storageError'], h['counts'])
         # 큰 화면에서도 저장 안내가 보인다. 받은 줄이 없는 기록은 목록에서 알린다

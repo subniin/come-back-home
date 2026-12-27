@@ -69,7 +69,6 @@ a { color: inherit; text-decoration: none; }
 @media (hover: hover) and (pointer: fine) {
   .btn:hover:not(:disabled):not(.primary) { background: var(--raise2); border-color: #4a5159; }
   .btn.primary:hover { background: #9cc2ff; }
-  .tabs a:hover { color: var(--ink); }
 }
 
 /* ---- 위 막대: 출처는 늘 보인다 ---- */
@@ -84,8 +83,6 @@ a { color: inherit; text-decoration: none; }
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
 }
 .brand { font-weight: 750; font-size: 1.125rem; letter-spacing: -0.01em; }
-.tabs { display: flex; flex-wrap: wrap; gap: 0.25rem 2rem; margin-inline: auto; font-weight: 550; color: var(--mut); }
-.tabs a:first-child { color: var(--ink); }
 .conn { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .badge {
   display: inline-flex; align-items: center; gap: 0.55rem;
@@ -93,6 +90,7 @@ a { color: inherit; text-decoration: none; }
   border: 1.5px solid var(--c, var(--off)); background: color-mix(in srgb, var(--c, var(--off)) 12%, var(--bg));
   line-height: 1.25; max-width: 100%;
 }
+:where(body:not(.sim-page)) .badge { margin-left: auto; }
 .badge strong { white-space: nowrap; }
 .badge strong { color: var(--c, var(--off)); font-weight: 700; }
 .badge-text span { color: var(--mut); font-size: 0.875rem; margin-left: 0.25rem; }
@@ -184,22 +182,6 @@ a { color: inherit; text-decoration: none; }
 .more { width: min(110rem, 100% - 2 * var(--pad)); margin: 0 auto; padding-top: 4.5rem; }
 .more h2 { font-size: 2rem; font-weight: 720; letter-spacing: -0.025em; line-height: 1.2; }
 .lead { color: var(--mut); font-size: 1.125rem; margin-top: 0.5rem; max-width: 46rem; }
-.timeline { position: relative; height: 18rem; margin-top: 1.75rem; }
-.timeline canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.link { display: flex; flex-wrap: wrap; gap: 0.5rem 3rem; margin-top: 1.5rem; }
-.link dt { color: var(--mut); font-size: 0.9375rem; }
-.link dd { font-weight: 650; font-size: 1.125rem; }
-.motor-list { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 0.6rem; margin-top: 1.5rem; }
-.motor-list li { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 0.75rem; align-items: baseline; padding: 0.8rem 1rem; border-radius: 0.75rem; background: var(--surface); border: 1px solid var(--line); }
-.motor-list b { grid-row: span 2; font-size: 1.75rem; font-weight: 750; line-height: 1; align-self: center; min-width: 1.2ch; }
-.motor-list small { font-size: 0.9375rem; color: var(--mut); }
-.motor-list span { font-weight: 650; }
-.motor-list li.on { border-color: var(--red); background: color-mix(in srgb, var(--red) 16%, var(--surface)); }
-.motor-list li.on span::before { content: "● "; color: var(--red); }
-.motor-list li.on.weak { background: color-mix(in srgb, var(--red) 7%, var(--surface)); border-width: 1px; border-color: color-mix(in srgb, var(--red) 55%, var(--line)); }
-.motor-list li.on.weak span::before { content: ""; }
-.motor-list li.pending, .motor-list li.timeout { border-style: dashed; border-color: var(--pend); }
-.motor-list li.stale { color: var(--dim); }
 .how { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3rem; margin-top: 1.75rem; }
 .how h3 { font-size: 1.25rem; font-weight: 700; }
 .how p { color: var(--mut); margin-top: 0.5rem; line-height: 1.65; max-width: 34rem; }
@@ -220,7 +202,7 @@ a { color: inherit; text-decoration: none; }
 .foot { width: min(110rem, 100% - 2 * var(--pad)); margin: 3rem auto 0; padding: 1.5rem 0 max(2.5rem, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); color: var(--mut); }
 
 /* ---- 큰 화면: 첫 화면만, 스크롤 없이 ---- */
-.present .tabs, .present .more, .present .foot { display: none; }
+.present .more, .present .foot { display: none; }
 .present .badge { margin-left: auto; }
 .present body { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; }
 .present main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -229,11 +211,6 @@ a { color: inherit; text-decoration: none; }
 .present .stage { min-height: 0; }
 .present .belt-tools .hint { display: none; }
 
-/* ---- 노트북 중간 폭: 탭을 줄인다 ---- */
-@media (max-width: 1200px) {
-  .tabs { display: none; }
-  .badge { margin-left: auto; }
-}
 
 /* ---- 태블릿·휴대폰: 한 줄로 쌓는다. 벨트 바로 아래 경로 ---- */
 @media (max-width: 899px), (max-aspect-ratio: 1/1) and (max-width: 1100px) {
@@ -269,7 +246,6 @@ a { color: inherit; text-decoration: none; }
   .more { padding-top: 3rem; }
   .more h2 { font-size: 1.5rem; }
   .lead { font-size: 1rem; }
-  .timeline { height: 15rem; margin-top: 1rem; }
   .how { grid-template-columns: 1fr; gap: 1.25rem; margin-top: 1.25rem; }
   .dev-body { grid-template-columns: 1fr; }
   /* 큰 화면에서는 벨트와 경로가 남은 높이를 나눠 갖는다 */
@@ -373,7 +349,6 @@ a { color: inherit; text-decoration: none; }
 }
 /* 데스크톱 + 글자에 비해 짧은 화면(1280x720 등, 큰 기본 글꼴): 머리 막대를 한 줄로, 경로 카드 부가 설명을 줄인다 */
 @media (min-width: 900px) and (min-aspect-ratio: 1/1) and (max-height: 45em) {
-  .tabs { display: none; }
   .badge { margin-left: auto; }
   .badge-text span { display: none; }
   .facts dd.note { display: none; }
@@ -430,15 +405,12 @@ body::before {
   border-bottom-color: var(--glass-edge);
   box-shadow: inset 0 -1px 0 0 rgb(255 255 255 / 0.05), 0 8px 28px -12px rgb(0 0 0 / 0.55);
 }
-.route, .motor-list li, #logView, .model-error {
+.route, #logView, .model-error {
   background-color: var(--glass-card); background-image: var(--glass-sheen);
   border-color: var(--glass-border);
   backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-specular-strong), var(--glass-shadow);
 }
-.motor-list li, #logView { box-shadow: var(--glass-specular), var(--glass-shadow-sm); }
-.motor-list li.on { background-color: color-mix(in srgb, var(--red) 18%, var(--glass-card)); border-color: var(--red); }
-.motor-list li.on.weak { background-color: color-mix(in srgb, var(--red) 7%, var(--glass-card)); border-color: color-mix(in srgb, var(--red) 55%, var(--line)); }
 .btn {
   background-color: var(--glass-control); background-image: var(--glass-sheen);
   border-color: var(--glass-border);

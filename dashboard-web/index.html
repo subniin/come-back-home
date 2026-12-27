@@ -14,9 +14,6 @@
   <div class="bar">
   <header class="top">
     <p class="brand">Come Back Home</p>
-    <nav class="tabs" aria-label="페이지 안 이동">
-      <a href="#now">현재</a><a href="#log">최근 5초</a><a href="#motors">모터</a><a href="#how">작동 원리</a>
-    </nav>
     <!-- 출처 표시: 항상 보이며 끌 수 없다. 색뿐 아니라 글자와 모양으로도 구분한다. -->
     <div id="sourceBadge" class="badge off" role="status" aria-live="polite">
       <span class="badge-mark" aria-hidden="true"></span>
@@ -27,7 +24,6 @@
   <div class="conn">
     <button type="button" id="btnConnect" class="btn">벨트 연결</button>
     <button type="button" id="btnDisconnect" class="btn">연결 끊기</button>
-    <button type="button" id="btnSim" class="btn">시뮬레이션</button>
     <button type="button" id="btnPresent" class="btn" aria-pressed="false">큰 화면</button>
   </div>
   </div>
@@ -46,7 +42,7 @@
       </div>
       <div class="say">
         <h1 id="nowTitle">연결 안 됨</h1>
-        <p id="nowSub">벨트 연결을 누르거나 시뮬레이션을 시작하세요</p>
+        <p id="nowSub">벨트 연결을 누르세요</p>
       </div>
 
       <div class="stage">
@@ -108,35 +104,6 @@
       <ol id="logList" class="tlog-list"></ol>
     </section>
 
-    <section class="more" id="log" aria-labelledby="logTitle">
-      <h2 id="logTitle">최근 5초</h2>
-      <p class="lead">벨트가 보고한 모터 출력을 시간순으로 보여 줘요. 복귀 중에는 가야 할 쪽 모터가 1.2초마다 0.25초 켜져요.</p>
-      <div class="timeline">
-        <canvas id="timeline" role="img" aria-label="모터별 최근 5초 출력 기록"></canvas>
-        <p id="timelineEmpty" class="empty">벨트 보고가 들어오면 모터별 출력이 그려져요.</p>
-      </div>
-      <dl class="link">
-        <div><dt>연결</dt><dd id="connChip">연결 안 됨</dd></div>
-        <div><dt>마지막 보고</dt><dd id="freshChip">없음</dd></div>
-        <div><dt>명령 → 보고</dt><dd id="rttChip">측정 전</dd></div>
-      </dl>
-    </section>
-
-    <section class="more" id="motors" aria-labelledby="motorTitle">
-      <h2 id="motorTitle">모터 8개</h2>
-      <p class="lead">3D가 안 보여도 이 목록은 같은 보고로 움직여요.</p>
-      <ol id="motorList" class="motor-list"></ol>
-    </section>
-
-    <section class="more" id="how" aria-labelledby="howTitle">
-      <h2 id="howTitle">작동 원리</h2>
-      <div class="how">
-        <div><h3>들어갈 때 기록합니다</h3><p>걸음과 방향으로 위치를 계산하고, 꺾은 곳을 순서대로 저장합니다.</p></div>
-        <div><h3>나올 때 거꾸로 따라갑니다</h3><p>새 길을 찾지 않습니다. 저장한 순서를 뒤집어 들어온 길을 그대로 되짚습니다.</p></div>
-        <div><h3>가야 할 쪽이 울립니다</h3><p>모터 8개가 허리를 둘러쌉니다. 앞이 안 보여도 울린 쪽으로 몸을 돌려 걸으면 됩니다.</p></div>
-      </div>
-    </section>
-
     <details class="dev cal more" id="calPanel">
       <summary>보정 · 걸음 오차 분석</summary>
       <div class="dev-body">
@@ -192,7 +159,7 @@
       <summary>개발 · 점검 도구</summary>
       <div class="dev-body">
         <section>
-          <h3>모터 하나씩 시험 · 시뮬레이터</h3>
+          <h3>모터 하나씩 시험</h3>
           <div class="row" id="dirRow"></div>
           <div class="row">
             <button type="button" class="btn small" data-cmd="GRAD ON">세기 차등 켜기</button>
@@ -223,7 +190,7 @@
         <section>
           <h3>신호 범례</h3>
           <ul class="legend">
-            <li><b>방향(DIRECTION k)</b> 모터 k 한 개, 연속 진동</li>
+            <li><b>방향(DIRECTION k)</b> 모터 k 한 개, 250ms 켜짐 · 950ms 꺼짐 반복</li>
             <li><b>세기 차등(GRAD ON일 때만)</b> 방향 신호에서 목표 모터는 강하게, 양옆(±45°) 모터 두 개는 약하게 함께 켜집니다. 약한 모터는 화면에서 어두운 적갈색(밝은 빨강과 빛무리 없음), 글자 "약함"과 막대 절반 두께로 보입니다. 확인·차단·도착·경로 없음은 그대로입니다</li>
             <li><b>확인(CONFIRM)</b> 정면 모터 80ms</li>
             <li><b>차단(BLOCKED)</b> 양옆(2번·6번) 150ms 켜짐·150ms 꺼짐, 두 번</li>

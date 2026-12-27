@@ -1,12 +1,12 @@
 import { createBanner } from './banner.js';
 import { createBleLink } from './ble.js';
 import { createCalPanel } from './calPanel.js';
-import { createBelt3d, STAGE_NAMES } from './belt3d.js';
+import { createBelt3d } from './belt3d.js';
 import { freshness, PHASE_LABEL } from './copy.js';
 import { guideDir, headline } from './headline.js';
 import { createLogPanel, download } from './logPanel.js';
-import { createPlayer, createRecorder, createSimulator, readRecording, saveText } from './replay.js';
-import { createStore, MOTOR_NAMES, STRONG_DUTY, TIMELINE_MS } from './store.js';
+import { createPlayer, createRecorder, readRecording, saveText } from './replay.js';
+import { createStore, MOTOR_NAMES } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 const store = createStore();
@@ -16,7 +16,6 @@ let cal; // 보정 패널. 아래에서 만든다
 let tlog; // 테스트 로그. 아래에서 만든다
 
 let player = null;
-let sim = null;
 let replayRecords = [];
 let replaySource = 'unknown';
 let lastBleStatus = '';
@@ -24,7 +23,7 @@ let lastBleStatus = '';
 // ---- 3D (실패해도 나머지 화면은 계속 동작) ----
 function showModelError(msg) {
   const el = $('modelError');
-  el.textContent = `3D 벨트를 불러오지 못했어요. 제목과 아래 모터 목록은 그대로 움직여요. (${msg})`;
+  el.textContent = `3D 벨트를 불러오지 못했어요. 제목과 지나온 경로는 그대로 움직여요. (${msg})`;
   el.classList.remove('hidden');
 }
 let belt;
@@ -78,38 +77,25 @@ function setMode(mode) {
   store.resetSession();
   cal.reset();
   recorder.reset();
-  if (mode === 'live' || mode === 'sim') recorder.setSource(mode);
+  if (mode === 'live') recorder.setSource(mode);
 }
 
-/** 시뮬레이터·재생기 줄은 자기 모드일 때만 store로 들어간다. live store에는 BLE 줄만. */
-function feedFrom(source) {
-  return (line) => {
-    if (store.state.mode !== source) return;
-    const now = performance.now();
-    if (source === 'sim') {
-      tlog.line(line, now);
-      recorder.add(line, now);
-    }
-    store.onLine(line, now);
-    cal.ingest(line);
-  };
+/** 재생기 줄은 재생 모드일 때만 store로 들어간다. live store에는 BLE 줄만. */
+function feedReplay(line) {
+  if (store.state.mode !== 'replay') return;
+  store.onLine(line, performance.now());
+  cal.ingest(line);
 }
 
 function commandsAvailable() {
   const st = store.state;
-  return st.mode === 'sim' || (st.mode === 'live' && st.connected);
+  return st.mode === 'live' && st.connected;
 }
 
 async function sendCommand(cmd) {
   if (!commandsAvailable()) return;
   const now = performance.now();
   store.noteCommand(cmd, now);
-  if (store.state.mode === 'sim' && sim) {
-    tlog.sent(cmd);
-    sim.command(cmd);
-    return;
-  }
-  if (store.state.mode !== 'live') return;
   try {
     const ok = await ble.send(cmd);
     if (!ok) warn('벨트(ESP32)에 연결되어 있지 않아요');
@@ -151,71 +137,6 @@ function prepCanvas(canvas) {
 const FONT = '"Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-
-/** 최근 5초: 왼쪽에 방향 이름, 아래에 시간 눈금. 빨강은 벨트 보고(HAP)로 켜진 구간만 */
-function drawTimeline(snap) {
-  const { ctx, w, h } = prepCanvas($('timeline'));
-  const empty = !snap.hapHistory.length;
-  $('timelineEmpty').classList.toggle('hidden', !empty);
-  const now = performance.now();
-  const fs = Math.max(12, Math.min(rem() * 0.875, h / 11));
-  const narrow = w < 520;
-  const names = narrow ? STAGE_NAMES.map((n, i) => `${i} ${n.replace('오른쪽 ', '오른').replace('왼쪽 ', '왼')}`) : STAGE_NAMES.map((n, i) => `${i}  ${n}`);
-  ctx.font = `500 ${fs}px ${FONT}`;
-  const x0 = Math.ceil(Math.max(...names.map((n) => ctx.measureText(n).width)) + fs * 1.2);
-  const axis = fs * 2;
-  // 빈 기록 안내는 방향 이름 칸과 시간 눈금을 비켜 그래프 영역 가운데에 둔다
-  $('timelineEmpty').style.inset = `0 0 ${axis}px ${x0}px`;
-  const span = w - x0 - 4;
-  const rowH = (h - axis) / 8;
-  const line = css('--line');
-  const mut = css('--mut');
-  ctx.textBaseline = 'middle';
-  // 눈금 사이가 글자보다 좁으면(첫 글자는 왼쪽 정렬이라 1.5배가 필요) 2초 간격 글자만 쓴다
-  const thin = span / 5 < ctx.measureText('5초 전').width * 1.5 + fs * 0.5;
-  for (let i = 0; i <= 5; i++) {
-    const x = Math.round(x0 + (span * i) / 5) + 0.5;
-    ctx.fillStyle = line;
-    ctx.fillRect(x, 0, 1, h - axis);
-    if (thin && i % 2 === 0) continue;
-    ctx.fillStyle = mut;
-    ctx.textAlign = i === 5 ? 'right' : i ? 'center' : 'left';
-    ctx.fillText(i === 5 ? '지금' : `${5 - i}초 전`, i === 5 ? w - 2 : x, h - fs * 0.8);
-  }
-  const lit = new Set(snap.motors.filter((m) => m.on).map((m) => m.id));
-  for (let i = 0; i < 8; i++) {
-    const y = i * rowH;
-    ctx.textAlign = 'left';
-    ctx.font = `${lit.has(i) ? 700 : 500} ${fs}px ${FONT}`;
-    ctx.fillStyle = lit.has(i) ? css('--ink') : mut;
-    ctx.fillText(names[i], 0, y + rowH / 2);
-    ctx.fillStyle = line;
-    ctx.fillRect(x0, Math.round(y + rowH / 2), span, 1);
-  }
-  if (empty) return;
-  const hist = snap.hapHistory;
-  const barH = Math.max(4, Math.min(rowH * 0.56, 16));
-  for (let i = 0; i < hist.length; i++) {
-    const a = hist[i];
-    const b = hist[i + 1] || { recvAt: now, mask: a.mask };
-    const xa = x0 + ((a.recvAt - (now - TIMELINE_MS)) / TIMELINE_MS) * span;
-    const xb = x0 + ((b.recvAt - (now - TIMELINE_MS)) / TIMELINE_MS) * span;
-    const xs = Math.max(x0, xa);
-    if (xb <= x0) continue;
-    for (let m = 0; m < 8; m++) {
-      if (!(a.mask & (1 << m))) continue;
-      // 지금도 켜져 있는 막대만 빨강, 끝난 막대는 글자색(색만으로 구분하지 않도록 굵기도 다르다)
-      const current = !hist[i + 1] && !snap.stale;
-      ctx.fillStyle = snap.stale ? css('--dim') : current ? css('--red') : css('--ink');
-      // 약한 출력은 막대를 절반 두께로 그린다(색이 아니라 두께로도 구분). 보고가 없으면 강함으로 본다.
-      const d = a.duties && a.duties[m] > 0 ? a.duties[m] : 255;
-      const bh = (current ? barH : barH * 0.7) * (d >= STRONG_DUTY ? 1 : 0.5);
-      ctx.beginPath();
-      ctx.roundRect(xs, m * rowH + (rowH - bh) / 2, Math.max(3, xb - xs), bh, 2);
-      ctx.fill();
-    }
-  }
-}
 
 /** 지나온 경로: 기록한 걸음(위쪽이 북쪽). 1m 격자, 출발점과 지금 위치 */
 function drawPath(snap) {
@@ -286,35 +207,6 @@ function drawPath(snap) {
   if (pts.length > 1) tag('지금', X(e.x), Y(e.y), Y(e.y) > h / 2 ? -fs * 1.9 : fs * 1.9);
 }
 
-// ---- 모터 목록 (3D가 없어도 상태를 글자로 보여 준다) ----
-const motorItems = [];
-for (let i = 0; i < 8; i++) {
-  const li = document.createElement('li');
-  li.innerHTML = `<b>${i}</b><small>${STAGE_NAMES[i]}</small><span></span>`;
-  $('motorList').appendChild(li);
-  motorItems.push({ li, state: li.querySelector('span'), cls: '', text: '' });
-}
-
-function renderMotors(snap) {
-  snap.motors.forEach((m, i) => {
-    const it = motorItems[i];
-    const gray = m.stale || snap.noHap || snap.disconnected;
-    const weak = !gray && m.on && m.grade === 'weak';
-    let text = gray ? '보고 없음' : weak ? `약하게 ${Math.round(m.level * 100)}%` : m.on ? '켜짐' : m.afterglow ? '잔광' : '꺼짐';
-    if (!gray && m.mismatch) text = '불일치';
-    else if (!gray && m.pending) text = m.pendingState === 'timeout' ? '무응답' : '명령 대기';
-    const cls = gray ? 'stale' : m.on ? (weak ? 'on weak' : 'on') : m.pending ? (m.pendingState === 'timeout' ? 'timeout' : 'pending') : '';
-    if (it.cls !== cls) {
-      it.li.className = cls;
-      it.cls = cls;
-    }
-    if (it.text !== text) {
-      it.state.textContent = text;
-      it.text = text;
-    }
-  });
-}
-
 function setText(id, text) {
   const el = $(id);
   if (el.textContent !== text) el.textContent = text;
@@ -343,11 +235,6 @@ function render() {
   setText('badgeNote', snap.badge.note);
 
   const mode = store.state.mode;
-  setText('connChip', mode === 'sim' ? '시뮬레이션 (벨트 없음)' : mode === 'replay' ? '녹화 재생 (벨트 없음)'
-    : snap.connected ? '연결됨' : snap.connecting ? '연결 중…' : '연결 안 됨');
-  setText('freshChip', freshness(snap));
-  setText('rttChip', !snap.showRtt ? '해당 없음' : snap.rttCount ? `${snap.rttMedian.toFixed(0)} ms (최대 ${snap.rttMax.toFixed(0)})` : '측정 전');
-
   const now_ = headline(snap);
   setText('nowTitle', now_.title);
   setText('nowSub', now_.sub);
@@ -372,6 +259,7 @@ function render() {
     `HAPD 듀티: ${snap.lastDuty ? snap.lastDuty.duties.join(' ') : '없음(ON/OFF 모드이거나 구 펌웨어)'}`,
     `RTT: ${snap.showRtt && snap.rttCount ? `중앙 ${snap.rttMedian.toFixed(0)} ms · 최대 ${snap.rttMax.toFixed(0)} ms · 편도 추정 ${(snap.rttMedian / 2).toFixed(0)} ms` : '없음'}`,
     `BLE: ${lastBleStatus || '-'}`,
+    `마지막 보고: ${freshness(snap)}`,
   ].join('\n'));
 
   $('gradTruth').hidden = !snap.gradient;
@@ -386,14 +274,13 @@ function render() {
   document.querySelectorAll('[data-cmd]').forEach((b) => { if (b.disabled === can) b.disabled = !can; });
   cal.setAvailable(can);
   tlog.render(now, can);
-  setText('dockHint', can ? '' : '벨트를 연결하거나 시뮬레이션을 시작하면 쓸 수 있어요');
+  setText('dockHint', can ? '' : '벨트를 연결하면 쓸 수 있어요');
   // 지금 상태에서 쓸 수 있는 단추만 보인다
   const live = mode === 'live';
   const linked = live && (snap.connected || snap.connecting);
   $('btnConnect').classList.toggle('hidden-btn', linked);
-  $('btnSim').classList.toggle('hidden-btn', mode === 'sim');
   $('btnDisconnect').classList.toggle('hidden-btn', live && !linked);
-  setText('btnDisconnect', live ? '연결 끊기' : mode === 'sim' ? '시뮬레이션 끝내기' : '재생 끝내기');
+  setText('btnDisconnect', live ? '연결 끊기' : '재생 끝내기');
   // 다음에 누를 단추를 현재 단계에 맞춰 강조한다
   const next = { IDLE: 'START', RECORDING: 'RETURN', RETURNING: null, ARRIVED: 'START', NO_ROUTE: 'CANCEL' }[snap.phase] || null;
   document.querySelectorAll('[data-cmd]').forEach((b) => b.classList.toggle('primary', !snap.phaseStale && b.dataset.cmd === next));
@@ -401,17 +288,10 @@ function render() {
 
   belt.applySnapshot(snap, now, dir);
   belt.render(now);
-  drawTimeline(snap);
   drawPath(snap);
-  renderMotors(snap);
   const log = snap.log.join('\n');
   if ($('logView').textContent !== log && $('logView').offsetParent) $('logView').textContent = log;
   requestAnimationFrame(render);
-}
-
-function stopSim() {
-  if (sim) sim.stop();
-  sim = null;
 }
 
 function stopReplay() {
@@ -423,7 +303,6 @@ $('btnConnect').onclick = async () => {
   if (store.state.mode === 'live' && (ble.busy || ble.connected)) return;
   const leavingLocal = store.state.mode !== 'live';
   if (leavingLocal) tlog.leave();
-  stopSim();
   stopReplay();
   if (leavingLocal) {
     store.resetSession();
@@ -449,22 +328,11 @@ $('btnDisconnect').onclick = async () => {
     store.onDisconnect();
     return;
   }
-  // 시뮬레이션·재생을 끝내고 연결 안 됨 상태로 돌아간다
-  stopSim();
+  // 재생을 끝내고 연결 안 됨 상태로 돌아간다
   stopReplay();
   await ble.disconnect();
   setMode('live');
   store.onDisconnect();
-};
-$('btnSim').onclick = () => {
-  stopReplay();
-  stopSim();
-  ble.disconnect();
-  setMode('sim');
-  store.onConnect();
-  recorder.setSource('sim');
-  sim = createSimulator(feedFrom('sim'));
-  sim.start();
 };
 $('btnPresent').onclick = () => {
   const on = document.documentElement.classList.toggle('present');
@@ -504,7 +372,7 @@ dirRow.appendChild(off);
 $('btnSave').onclick = () => {
   const text = saveText(recorder, replayRecords, replaySource);
   if (!text) {
-    warn('저장할 녹화가 없어요. 연결하거나 시뮬레이션을 켠 뒤 저장하세요');
+    warn('저장할 녹화가 없어요. 벨트를 연결한 뒤 저장하세요');
     return;
   }
   download(text, 'come-back-home-log.jsonl');
@@ -528,12 +396,11 @@ $('btnReplay').onclick = () => {
     warn('재생할 JSONL 파일을 먼저 고르세요');
     return;
   }
-  stopSim();
   ble.disconnect();
   setMode('replay');
   store.setReplaySource(replaySource);
   store.onConnect();
-  player = createPlayer(replayRecords, feedFrom('replay'));
+  player = createPlayer(replayRecords, feedReplay);
   player.start();
 };
 $('btnReplayStop').onclick = () => {

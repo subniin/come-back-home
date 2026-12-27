@@ -46,7 +46,8 @@ test('SIM recording stores source and replay badge says SIM 녹화', () => {
   assert.equal(mixed.records[0].line, 'HAP,2,00');
 });
 
-import { createSimulator, saveText } from '../src/replay.js';
+import { saveText } from '../src/replay.js';
+import { createSimulator } from './fakeSim.js';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function runSim() {

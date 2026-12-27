@@ -120,7 +120,7 @@ test('line parsers and collector', () => {
 });
 
 test('simulator answers TEST/STEPLEN/HEADOFF/CAL and its log feeds the analysis', async () => {
-  const { createSimulator } = await import('../src/replay.js');
+  const { createSimulator } = await import('./fakeSim.js');
   const lines = [];
   const sim = createSimulator((l) => lines.push(l));
   sim.start();
@@ -205,7 +205,7 @@ test('aborted TESTLOG END closes the collector', () => {
 });
 
 test('simulator refuses calibration mid-mission like the firmware', async () => {
-  const { createSimulator } = await import('../src/replay.js');
+  const { createSimulator } = await import('./fakeSim.js');
   const lines = [];
   const sim = createSimulator((l) => lines.push(l));
   sim.start();

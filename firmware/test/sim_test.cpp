@@ -82,10 +82,10 @@ static void testHaptic() {
   b.tick(1000);
   bool on1 = motors == (1 << 2);
   b.tick(1300);
-  bool hold = motors == (1 << 2);
+  bool off = motors == 0;
   b.tick(2200);
   bool on2 = motors == (1 << 2);
-  CHECK(on1 && hold && on2, "방향 2: 0ms·300ms·1200ms 모두 ON (연속)");
+  CHECK(on1 && off && on2, "방향 2: 0ms ON → 300ms OFF → 1200ms 다시 ON");
   b.playOnce(Signal::BLOCKED);
   b.tick(2300);
   bool blk = motors == ((1 << 2) | (1 << 6));
@@ -259,17 +259,16 @@ static void testHapReport() {
   c.tick(T);
   CHECK(capturedHap.size() == 2 && capturedHap[1] == "HAP,1100,00", "변화 없으면 1초 뒤 하트비트 1줄");
 
-  // DIR 2: 연속 진동 (꺼지는 구간 없음)
+  // DIR 2: ON 250ms / OFF 950ms
   capturedHap.clear();
   T = 2000;
   c.onCommand("DIR 2", T);
   c.tick(T + 10);   // 04로 변화 -> 1줄
   c.tick(T + 100);  // 변화 없음 -> 0줄
   c.tick(T + 200);  // 변화 없음 -> 0줄
-  c.tick(T + 270);  // 계속 켜짐 -> 0줄
-  c.tick(T + 900);  // 계속 켜짐 -> 0줄
-  CHECK(capturedHap.size() == 1 && capturedHap[0] == "HAP,2010,04",
-        "DIR 2: 켜짐(04) 1줄, 이후 계속 켜짐");
+  c.tick(T + 270);  // OFF(00)로 변화 -> 1줄
+  CHECK(capturedHap.size() == 2 && capturedHap[0] == "HAP,2010,04" && capturedHap[1] == "HAP,2270,00",
+        "DIR 2: 켜짐(04) 1줄, 유지 중 무발송, 꺼짐(00) 1줄");
   c.onCommand("OFF", T + 280);
   c.tick(T + 280);
 
@@ -351,8 +350,8 @@ static void testGradientPattern() {
     HapticPattern g = makePattern(Signal::DIRECTION, k, true);
     HapticPattern o = makePattern(Signal::DIRECTION, k, false);
     uint8_t side = bitOf(k + 7) | bitOf(k + 1);
-    ok = ok && g.n == 1 && g.mask[0] == (bitOf(k) | side) && g.weak[0] == side;
-    ok = ok && g.ms[0] == o.ms[0] && g.repeat && o.n == 1 && o.mask[0] == bitOf(k) && o.weak[0] == 0;
+    ok = ok && g.n == 2 && g.mask[0] == (bitOf(k) | side) && g.weak[0] == side && g.mask[1] == 0 && g.weak[1] == 0;
+    ok = ok && g.ms[0] == o.ms[0] && g.ms[1] == o.ms[1] && g.repeat && o.n == 2 && o.mask[0] == bitOf(k) && o.weak[0] == 0;
   }
   CHECK(ok, "DIR 0~7: 목표 강 + (k±1)%8 약, 타이밍은 ON/OFF와 같음 (0과 7은 서로 이웃)");
   bool same = true;
@@ -401,8 +400,10 @@ static void testGradientMode() {
   CHECK(duties[0] == 255 && duties[1] == 150 && duties[7] == 150 && duties[2] == 0, "킥 뒤 약한 모터는 150, 목표는 255, 나머지 0");
   CHECK(capturedHapd.size() == 1, "킥이 끝나도 보고는 늘지 않음 (HAPD는 지시값만)");
   c.tick(T + 270);
-  CHECK(capturedHap.back() == "HAP,4005,83" && capturedHapd.size() == 1, "연속 진동: 270ms 뒤에도 끄는 보고 없음");
-  CHECK(duties[0] == 255 && duties[1] == 150 && duties[7] == 150, "270ms 뒤에도 듀티 유지");
+  CHECK(capturedHap.back() == "HAP,4270,00" && capturedHapd.back() == "HAPD,4270,0000000000000000", "펄스 끝: HAP/HAPD 모두 0");
+  bool allOff = true;
+  for (int i = 0; i < 8; i++) allOff = allOff && duties[i] == 0;
+  CHECK(allOff, "펄스 사이에 모든 듀티 0");
 
   // 형식: HAPD 모든 줄 32B 이하, 16자리 대문자 16진
   bool fmt = !capturedHapd.empty();
@@ -433,7 +434,7 @@ static void testGradientMode() {
   c.tick(T + 700);
   c.tick(T + 1700);
   CHECK(capturedHapd.size() == nHapd, "차등이 꺼지면 HAPD가 더 나오지 않음");
-  CHECK(capturedHap.back().rfind("HAP,", 0) == 0 && capturedHap.back() != "HAP,4005,83", "GRAD OFF 뒤 HAP는 새 t_ms로 계속 나옴(옛 HAPD 무효화)");
+  CHECK(capturedHap.back().rfind("HAP,", 0) == 0 && capturedHap.back() != "HAP,4270,00", "GRAD OFF 뒤 HAP는 새 t_ms로 계속 나옴(옛 HAPD 무효화)");
   c.onCommand("OFF", T + 1800);
   c.tick(T + 1800);
 

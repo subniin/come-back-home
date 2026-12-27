@@ -15,7 +15,7 @@ export function describeNow(snap) {
   if (snap.mode === 'live' && !snap.connected) {
     return {
       title: '연결 안 됨',
-      sub: snap.hadConnected ? '화면 연결만 끊겼어요. 벨트 상태는 알 수 없어요' : '벨트 연결이나 시뮬레이션을 누르세요',
+      sub: snap.hadConnected ? '화면 연결만 끊겼어요. 벨트 상태는 알 수 없어요' : '벨트 연결을 누르세요',
     };
   }
   if (snap.noHap) return { title: '모터 보고 없음', sub: '구 펌웨어라 켜짐을 표시하지 않아요' };

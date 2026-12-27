@@ -9,7 +9,8 @@ namespace cfg {
 
 // ---------------- 햅틱 (허리 8개 모터) ----------------
 constexpr int      MOTOR_COUNT      = 8;
-constexpr uint16_t DIR_PULSE_MS     = 250;   // 방향 신호 패턴 길이 (반복해서 연속 진동)
+constexpr uint16_t DIR_PULSE_MS     = 250;   // 방향 신호 1회 진동 길이
+constexpr uint16_t DIR_PERIOD_MS    = 1200;  // 방향 신호 반복 주기
 constexpr float    SECTOR_HYST_DEG  = 7.0f;  // 방향 경계에서 모터가 깜빡이며 바뀌는 것 방지
 
 // ---------------- 방향 진동 세기 차등 (docs/haptic_gradient_design.md) ----------------

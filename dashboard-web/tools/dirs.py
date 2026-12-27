@@ -26,13 +26,14 @@ async def job(b, spec):
     w, h = map(int, size.split('x'))
     dpr = 2 if w < 900 else 1
     ctx = await b.new_context(viewport={'width': w, 'height': h}, device_scale_factor=dpr)
+    await ctx.add_init_script(path=str(Path(__file__).with_name('fake_belt.js')))
     g = await ctx.new_page()
     errs = []
     g.on('pageerror', lambda e: errs.append(str(e)))
     g.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
     await g.goto(URL)
     await g.wait_for_function('window.__cbh && window.__cbh.belt.state.status === "ok"', timeout=20000)
-    await g.click('#btnSim')
+    await g.click('#btnConnect'); await g.wait_for_function('window.__cbh.snapshot().connected')
     if mode == 'present':
         await g.click('#btnPresent')
     await g.wait_for_timeout(300)
