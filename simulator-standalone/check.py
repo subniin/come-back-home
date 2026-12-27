@@ -2,7 +2,7 @@
 
 python simulator-standalone/check.py <출력 폴더> [주소]
 주소가 없으면 dist를 루트(/)로 연다. 주소를 주면(배포된 /sim/ 등) 그것을 열고 숫자는 dist와 비교한다.
- 장면 5개와 조건 8개, 시점, 안내, 시험, 재생, 속도를 눌러 보고 화면 숫자를 결과 파일과 비교한다.
+장면 5개와 조건 8개, 시점, 안내, 시험, 재생, 속도를 눌러 보고 화면 숫자를 결과 파일과 비교한다.
 1920x1080, 1280x800, 1280x720에서 스크롤과 잘림, 휴대폰에서 가로 넘침을 재고, 빠진 파일, 콘솔 오류, 외부 요청을 찾는다.
 """
 import asyncio, functools, http.server, json, socketserver, sys, threading
