@@ -57,7 +57,7 @@ async function load(id) {
 
   press($('scenes'), variant.scene);
   press($('picks'), pick);
-  press($('guides'), guide);
+  if ($('guides')) press($('guides'), guide);
   const many = results.variants.filter((v) => v.scene === variant.scene);
   $('variants').hidden = many.length < 2;
   segment('variants', many.map((v) => [v.id, v.label]), open);
@@ -66,15 +66,15 @@ async function load(id) {
   $('marks').replaceChildren(...run.events.map(([at]) => { const i = el('i'); i.style.left = `${(at / endOf()) * 100}%`; return i; }));
 
   text('scoreN', String(variant.after.n));
-  const rows = [['기존 안내', '보정 전', variant.oldBefore], ['기존 안내', '보정 후', variant.oldAfter], ['개선 안내', '보정 전', variant.before], ['개선 안내', '보정 후', variant.after]];
+  const rows = [['안내', '보정 전', variant.before], ['안내', '보정 후', variant.after]];
   $('score').replaceChildren(...rows.map(([name, cal, s], i) => {
     const tr = el('tr'), th = el('th', name); th.scope = 'row';
     th.append(el('small', cal));
-    if (i === (guide === 'old' ? 1 : 3)) tr.className = 'on';
+    if (i === 1) tr.className = 'on';
     tr.append(th, ...[s.success, s.falseArrival, s.notArrived, s.within3m].map((n) => el('td', String(n))));
     return tr;
   }));
-  $('rates').replaceChildren(...[['기존 안내', variant.oldAfter], ['개선 안내', variant.after]].map(([name, s]) => {
+  $('rates').replaceChildren(...[['안내', variant.after]].map(([name, s]) => {
     const d = el('div'), bar = el('div', null, 'mix');
     for (const [k, c] of [['success', 'ok'], ['falseArrival', 'wrong'], ['notArrived', 'none']]) { const i = el('i', null, c); i.style.flexGrow = s[k]; if (s[k]) bar.append(i); }
     d.append(el('span', `${name} 성공`), el('strong', pct(s.success, s.n)), bar);
@@ -113,10 +113,10 @@ function frame(now) {
   belt.applySnapshot(snap, t, going ? snap.guide.dir : null);
   belt.render(now);
   $('map').parentElement.classList.toggle('smoky', hide);
-  building?.render({ pose, snap, dir: going ? snap.guide.dir : null, dark: t >= eventTime(run, '복귀 시작') && t < endTime(run), person: hide, cut: cutAt(run, t), blocked: t >= eventTime(run, '복도 2가 막힘'), ends: showEnds.checked }, now);
+  building?.render({ pose, snap, dir: going ? snap.guide.dir : null, dark: t >= eventTime(run, '복귀 시작') && t < endTime(run), person: hide, cut: cutAt(run, t), blocked: t >= eventTime(run, '복도 2가 막힘'), ends: showEnds.checked, playing }, now);
 }
 
-function personView() { return view === 'person' && t >= eventTime(run, '복귀 시작') && t < endTime(run); }
+function personView() { return !!run && view === 'person' && t >= eventTime(run, '복귀 시작') && t < endTime(run); }
 
 /** 조건마다 기존 안내와 개선 안내의 실패율을 한 줄에 놓는다 */
 function drawDumb() {
@@ -160,7 +160,7 @@ function tables() {
   };
   const m = (v) => (v == null ? '-' : v.toFixed(2));
   $('compare').replaceChildren(
-    table('미도착은 왜 났나', '개선 안내, 보정 후 500회 중 미도착을, 멈춘 자리와 그때 벨트가 가리킨 쪽으로 나눴습니다. BLOCK을 보내 끝난 시험은 뺐습니다.', ['장면', ...STOPPED],
+    table('미도착은 왜 났나', '보정 후 500회 중 미도착을, 멈춘 자리와 그때 벨트가 가리킨 쪽으로 나눴습니다. BLOCK을 보내 끝난 시험은 뺐습니다.', ['장면', ...STOPPED],
       results.variants.map((v) => [`${v.scene} ${v.label}`, ...v.after.stoppedAt])),
     ...COMPARE.map(([key, title, note]) => table(title, note, ['조건', '성공', '잘못된 도착', '미도착', '전체 가운데 (m)', '전체 나쁜 10% (m)', '도착만 가운데 (m)'],
       results.compare[key].map(({ label, stats: a }) => [label, a.success, a.falseArrival, a.notArrived, m(a.medianM), m(a.p90M), m(a.arrivedMedianM)]))),
@@ -174,8 +174,8 @@ $('play').onclick = () => { if (!run) return; if (!playing && t >= endOf()) { se
 $('seek').oninput = (e) => { if (run) { seek(Number(e.target.value)); if (!playing) setPlaying(false); } };
 segment('speeds', [[1, '×1'], [2, '×2'], [4, '×4']], (v) => { speed = Number(v); press($('speeds'), v); });
 press($('speeds'), speed);
-$('views').onclick = (e) => { const b = e.target.closest('button'); if (b) { view = b.dataset.v; press($('views'), view); building?.setMode(view); } };
-$('guides').onclick = (e) => { const b = e.target.closest('button'); if (b && variant) { guide = b.dataset.v; open(variant.id); } };
+$('views').onclick = (e) => { const b = e.target.closest('button'); if (b && b.dataset.v) { view = b.dataset.v; press($('views'), view); building?.setMode(view); } };
+if ($('guides')) $('guides').onclick = (e) => { const b = e.target.closest('button'); if (b && variant) { guide = b.dataset.v; open(variant.id); } };
 if ($('limits')) $('limits').onclick = (e) => { const b = e.target.closest('button'); if (b && results) { limit = b.dataset.v; drawDumb(); } };
 $('picks').onclick = (e) => { const b = e.target.closest('button'); if (b && variant) { pick = b.dataset.v; open(variant.id); } };
 new ResizeObserver(() => belt.resize()).observe($('beltCanvas').parentElement);
@@ -187,7 +187,12 @@ json('results.json').then((r) => {
   try { building = createBuilding3d($('map'), $('mapLabels'), r.building, FONT, () => { const v = $('views'); return [$('title').parentElement.offsetHeight + 4, v.offsetTop > 100 ? v.offsetHeight + 12 : 0]; }); } catch (e) { $('mapError').textContent = `3D 건물을 그리지 못했어요. 결과 숫자는 그대로 볼 수 있어요. (${e.message || e})`; $('mapError').classList.remove('hidden'); }
   if ($('dumb')) { drawDumb(); tables(); }
   const wanted = location.hash.slice(1);
-  return load(results.variants.some((v) => v.id === wanted) ? wanted : 's1');
+  return load(results.variants.some((v) => v.id === wanted) ? wanted : 's1').then(() => {
+    const q = new URLSearchParams(location.search);
+    if (['all', 'follow', 'person'].includes(q.get('view'))) { view = q.get('view'); press($('views'), view); building?.setMode(view); }
+    const qt = Number(q.get('t'));
+    if (Number.isFinite(qt) && qt > 0) { seek(qt); $('seek').value = t; }
+  });
 }).catch(fail);
 requestAnimationFrame(frame);
 

@@ -143,7 +143,7 @@ export function createBuilding3d(canvas, layer, building, font, inset = () => [0
   sun.position.set(mid.x - 11, 21, mid.z + 7); sun.target.position.copy(mid);
   sun.castShadow = true;
   Object.assign(sun.shadow.camera, { left: -17, right: 17, top: 13, bottom: -13, near: 5, far: 45 });
-  sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0008; sun.shadow.normalBias = 0.03; sun.shadow.radius = 5;
+  sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -0.0008; sun.shadow.normalBias = 0.03; sun.shadow.radius = 4;
   scene.add(sun, sun.target);
 
   // ---- 연기 속 시야: 사람에게서 멀수록 연기 색에 묻힌다. 보이는 것만 바꾸고 계산에는 쓰지 않는다 ----
@@ -333,13 +333,13 @@ export function createBuilding3d(canvas, layer, building, font, inset = () => [0
   })();
   const smoke = [];
   {
-    const r = seeded(11), area = floor.map((f) => (f[2] - f[0]) * (f[3] - f[1])), sum = area.reduce((a, b) => a + b), N = innerWidth < 900 ? 60 : 110;
+    const r = seeded(11), area = floor.map((f) => (f[2] - f[0]) * (f[3] - f[1])), sum = area.reduce((a, b) => a + b), N = innerWidth < 900 ? 32 : 55;
     for (let i = 0; i < N; i++) {
       let u = r() * sum, k = 0;
       while (u > area[k]) u -= area[k++];
       const f = floor[k], s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: 0x9aa1a9, transparent: true, opacity: 0, depthWrite: false, rotation: r() * 6.28 }));
-      s.userData = { x: f[0] + r() * (f[2] - f[0]), z: -(f[1] + r() * (f[3] - f[1])), y: 0.7 + r() * 0.8, p: r() * 6.28, o: 0.3 + r() * 0.4 };
-      s.scale.setScalar(2 + r() * 1.8);
+      s.userData = { x: f[0] + r() * (f[2] - f[0]), z: -(f[1] + r() * (f[3] - f[1])), y: 0.7 + r() * 0.8, p: r() * 6.28, o: 0.38 + r() * 0.42 };
+      s.scale.setScalar(2.4 + r() * 2.0);
       s.renderOrder = 10;
       scene.add(s); smoke.push(s);
     }
@@ -374,13 +374,13 @@ export function createBuilding3d(canvas, layer, building, font, inset = () => [0
   }
   function resize() {
     W = canvas.clientWidth || 640; H = canvas.clientHeight || 400;
-    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
     renderer.setSize(W, H, false);
-    fit(); snapCam = true;
+    fit(); snapCam = true; dirty = true;
   }
-  let snapCam = true, drag = null;
+  let snapCam = true, drag = null, dirty = true, lastKey = '';
   canvas.style.touchAction = 'pan-y'; canvas.tabIndex = 0;
-  const turn = (yaw, pitch) => { orbit.yaw = yaw; orbit.pitch = THREE.MathUtils.clamp(pitch, 18, 89); fit(); };
+  const turn = (yaw, pitch) => { orbit.yaw = yaw; orbit.pitch = THREE.MathUtils.clamp(pitch, 18, 89); fit(); dirty = true; };
   canvas.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, ...orbit, touch: e.pointerType !== 'mouse', on: false }; });
   canvas.addEventListener('pointermove', (e) => {
     if (!drag || mode === 'person') return;
@@ -411,7 +411,7 @@ export function createBuilding3d(canvas, layer, building, font, inset = () => [0
     for (const l of Object.values(lines)) { l.mesh.position.y = 0.025; scene.add(l.mesh); }
     walked = [0];
     for (let i = 1; i < f.length; i++) walked.push(walked[i - 1] + Math.hypot(f[i][1] - f[i - 1][1], f[i][2] - f[i - 1][2]));
-    haze = 0; snapCam = true;
+    haze = 0; snapCam = true; dirty = true;
   }
 
   function tag(el, on, x, y, z, dy = 0) {
@@ -423,20 +423,31 @@ export function createBuilding3d(canvas, layer, building, font, inset = () => [0
     el.style.transform = `translate(${Math.round(px - hw)}px, ${Math.round(py - el.offsetHeight / 2)}px)`;
   }
 
-  /** s: { pose, snap, dir, dark, person, cut, blocked, ends } */
+  /** s: { pose, snap, dir, dark, person, cut, blocked, ends, playing } */
   function render(s, now) {
     if (!run || !seen) return;
     const dt = Math.min(0.1, (now - last) / 1000), calm = still(); last = now;
     const { pose } = s, x = pose.x, z = -pose.y, i = pose.i, f = run.frames, person = s.person;
-    haze = calm ? +s.dark : THREE.MathUtils.damp(haze, +s.dark, 2.2, dt);
+    const isPersonCam = mode === 'person';
+    const key = `${mode}|${i}|${pose.x.toFixed(3)}|${pose.y.toFixed(3)}|${pose.h.toFixed(2)}|${s.dir}|${s.dark}|${person}|${s.cut}|${s.blocked}|${s.ends}|${s.snap?.lastHap?.mask ?? 0}`;
+    const hazeTarget = +s.dark;
+    const hazeMoving = !calm && Math.abs(haze - hazeTarget) > 0.004;
+    const camMoving = eye.distanceToSquared(want.eye) > 1e-4 || look.distanceToSquared(want.look) > 1e-4;
+    if (!dirty && !s.playing && !drag?.on && !hazeMoving && !camMoving && !(haze > 0.005 && !calm) && key === lastKey) {
+      return;
+    }
+    dirty = false;
+    lastKey = key;
+
+    haze = calm ? hazeTarget : THREE.MathUtils.damp(haze, hazeTarget, 2.2, dt);
     uHaze.value = person ? 1 : haze * 0.42; uSight.value = person ? 1.15 : 1.8; uSmoke.value.setScalar(person ? 0.05 : 0.03); uEye.value.set(x, 0.6, z);
 
     man.group.position.set(x, 0, z); man.group.rotation.y = -rad(pose.h);
-    man.group.scale.setScalar(mode === 'all' && !person ? 1.45 : 1); // 전체 보기에서는 알아보게 크게
+    man.group.scale.setScalar(mode === 'all' ? 1.45 : 1); // 전체 보기에서는 알아보게 크게
     const step = walked[Math.min(i + 1, f.length - 1)] - walked[i];
     man.pose((walked[i] + step * pose.u) / 0.7 * Math.PI, step > 0.03, s.dark);
     lamp.position.set(x + Math.sin(rad(pose.h)) * 0.7, 1.5, z - Math.cos(rad(pose.h)) * 0.7); lamp.intensity = haze * 2.2;
-    dial.position.set(x, 0.04, z); dial.rotation.y = -rad(pose.h); dial.scale.setScalar(mode === 'all' && !person ? 1.3 : 1);
+    dial.position.set(x, 0.04, z); dial.rotation.y = -rad(pose.h); dial.scale.setScalar(mode === 'all' ? 1.3 : 1);
     dial.visible = s.dark;
     for (let k = 0; k < 8; k++) {
       const m = s.snap.motors[k], lit = m.on ? (m.level ?? 1) : 0;
@@ -445,7 +456,7 @@ export function createBuilding3d(canvas, layer, building, font, inset = () => [0
       dots[k].h.scale.setScalar(1.3); dots[k].h.material.opacity = lit;
     }
     arrow.visible = s.dir != null;
-    if (arrow.visible) { const a = rad(s.dir * 45); const far = person ? 3 : 1.35; arrow.position.set(Math.sin(a) * far, 0, -Math.cos(a) * far); arrow.rotation.y = -a; }
+    if (arrow.visible) { const a = rad(s.dir * 45); const far = isPersonCam ? 3 : 1.35; arrow.position.set(Math.sin(a) * far, 0, -Math.cos(a) * far); arrow.rotation.y = -a; }
 
     const back = Math.max(0, i - backAt), mine = !person;
     lines.trueIn.upto(Math.min(i, backAt)); lines.estIn.upto(Math.min(i, backAt)); lines.trueBack.upto(back); lines.estBack.upto(back);
@@ -456,15 +467,19 @@ export function createBuilding3d(canvas, layer, building, font, inset = () => [0
     link.position.set((gx + x) / 2, 0.03, (gz + z) / 2); link.scale.set(gap, 1, 1); link.rotation.y = -Math.atan2(gz - z, gx - x);
     debris.visible = s.blocked; ends.visible = s.ends && mine;
 
-    for (const p of smoke) {
-      const u = p.userData, t = calm ? 0 : now / 1000, px = u.x + Math.sin(t * 0.16 + u.p) * 0.5, pz = u.z + Math.cos(t * 0.13 + u.p * 2) * 0.5;
-      p.position.set(px, u.y + Math.sin(t * 0.21 + u.p) * 0.12, pz);
-      if (!calm) p.material.rotation += dt * 0.03;
-      p.material.opacity = haze * u.o * (person ? 1.5 : 0.75) * THREE.MathUtils.smoothstep(Math.hypot(px - x, pz - z), 1, 3.4);
-      p.visible = p.material.opacity > 0.004;
+    if (haze > 0.004) {
+      for (const p of smoke) {
+        const u = p.userData, t = calm ? 0 : now / 1000, px = u.x + Math.sin(t * 0.16 + u.p) * 0.5, pz = u.z + Math.cos(t * 0.13 + u.p * 2) * 0.5;
+        p.position.set(px, u.y + Math.sin(t * 0.21 + u.p) * 0.12, pz);
+        if (!calm) p.material.rotation += dt * 0.03;
+        p.material.opacity = haze * u.o * (person ? 1.5 : 0.75) * THREE.MathUtils.smoothstep(Math.hypot(px - x, pz - z), 1, 3.4);
+        p.visible = p.material.opacity > 0.004;
+      }
+    } else if (smoke[0] && smoke[0].visible) {
+      for (const p of smoke) p.visible = false;
     }
 
-    if (person) { look.set(x, 1, z); want.look.copy(look); from(look, -pose.h, 47, 6.4, want.eye); }
+    if (isPersonCam) { want.look.set(x, 1, z); from(want.look, -pose.h, 47, 6.4, want.eye); }
     else if (mode === 'follow') { want.look.set(x, 0.8, z); from(want.look, orbit.yaw, Math.min(orbit.pitch, 46), Math.max(11, 9.5 / Math.min(1, camera.aspect)), want.eye); }
     else { want.look.copy(mid); want.look.z += fitShift; from(want.look, orbit.yaw, orbit.pitch, fitDist, want.eye); }
     const k = snapCam || calm || drag?.on ? 1 : 1 - Math.exp(-dt * 4.5);
@@ -480,5 +495,5 @@ export function createBuilding3d(canvas, layer, building, font, inset = () => [0
   }
 
   resize();
-  return { resize, setRun, setEnds, render, setMode(m) { mode = m; }, resetView() { turn(HOME.yaw, HOME.pitch); }, camera, info: () => renderer.info.render };
+  return { resize, setRun, setEnds, render, setMode(m) { mode = m; dirty = true; }, resetView() { turn(HOME.yaw, HOME.pitch); }, camera, info: () => renderer.info.render };
 }

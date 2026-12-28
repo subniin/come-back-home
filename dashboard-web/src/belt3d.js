@@ -29,11 +29,11 @@ float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))
 vec2 vogel(int i,float n,float r){float a=float(i)*2.39996323+r;return sqrt((float(i)+.5)/n)*vec2(cos(a),sin(a));}
 float pcss(sampler2D m,vec3 c,float size){
   float r=ign(gl_FragCoord.xy)*6.2831853,b=0.,n=0.;
-  for(int i=0;i<14;i++){float d=unpackRGBAToDepth(texture2DLodEXT(m,c.xy+vogel(i,14.,r)*size*.05,0.));if(d<c.z){b+=d;n+=1.;}}
+  for(int i=0;i<8;i++){float d=unpackRGBAToDepth(texture2DLodEXT(m,c.xy+vogel(i,8.,r)*size*.05,0.));if(d<c.z){b+=d;n+=1.;}}
   if(n<1.)return 1.;
   float w=clamp((c.z-b/n)*size,.0006,.06),s=0.;
-  for(int i=0;i<28;i++)s+=step(c.z,unpackRGBAToDepth(texture2DLodEXT(m,c.xy+vogel(i,28.,r)*w,0.)));
-  return s/28.;
+  for(int i=0;i<14;i++)s+=step(c.z,unpackRGBAToDepth(texture2DLodEXT(m,c.xy+vogel(i,14.,r)*w,0.)));
+  return s/14.;
 }
 `;
 if (!THREE.ShaderChunk.shadowmap_pars_fragment.includes('float pcss(')) {
@@ -132,7 +132,7 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
   sun.castShadow = true;
   const sc = sun.shadow.camera;
   sc.left = sc.bottom = -0.3; sc.right = sc.top = 0.3; sc.near = 0.8; sc.far = 2.4;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(1024, 1024);
   sun.shadow.bias = -0.0006;
   sun.shadow.normalBias = 0.0004;
   sun.shadow.radius = 0.14;
@@ -229,11 +229,14 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
   }
 
   const v = new THREE.Vector3();
+  const tmpPt = new THREE.Vector3();
+  let dirty = true;
+  const markDirty = () => { dirty = true; };
   const toScreen = (p, w, h) => { v.copy(p).project(camera); return [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h]; };
   /** 고리 바깥 r만큼 떨어진 k번 방향의 점 */
   const around = (k, r, y = 0.02) => {
     const m = motors[k];
-    return new THREE.Vector3(m.center.x + m.out.x * r, y, m.center.z + m.out.z * r);
+    return tmpPt.set(m.center.x + m.out.x * r, y, m.center.z + m.out.z * r);
   };
 
   /** 기본 시점에서 띠와 방향 이름이 캔버스 안에 들어오는 가장 가까운 거리. 위아래 여백을 같게 맞춘다. */
@@ -281,11 +284,13 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
     view.yaw = yaw;
     view.pitch = THREE.MathUtils.clamp(pitch, MIN_PITCH, MAX_PITCH);
     placeCamera();
+    markDirty();
   }
 
   function resetView() {
     if (reduceMotion()) { setView(0, DEFAULT_PITCH); return; }
     tween = { t0: performance.now(), from: { yaw: ((view.yaw + 180) % 360 + 360) % 360 - 180, pitch: view.pitch }, dur: 320 };
+    markDirty();
   }
 
   // ---- 끌어서 돌려 보기. 터치는 처음 움직인 방향으로 잠근다: 가로면 회전, 세로면 페이지 스크롤 ----
@@ -371,7 +376,14 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
     for (const m of motors) {
       const node = gltf.scene.getObjectByName(`motor_${m.k}`);
       if (!node || !m.body.length || !m.led) throw new Error(`motor_${m.k} 노드가 모델에 없습니다`);
-      new THREE.Box3().setFromObject(node).getCenter(m.center);
+      const box = new THREE.Box3().setFromObject(node);
+      box.getCenter(m.center);
+      m.boxCorners = [
+        new THREE.Vector3(box.min.x, box.min.y, box.min.z), new THREE.Vector3(box.min.x, box.min.y, box.max.z),
+        new THREE.Vector3(box.min.x, box.max.y, box.min.z), new THREE.Vector3(box.min.x, box.max.y, box.max.z),
+        new THREE.Vector3(box.max.x, box.min.y, box.min.z), new THREE.Vector3(box.max.x, box.min.y, box.max.z),
+        new THREE.Vector3(box.max.x, box.max.y, box.min.z), new THREE.Vector3(box.max.x, box.max.y, box.max.z),
+      ];
       const o = node.userData.outward;
       if (o) m.out.set(o[0], 0, o[2]).normalize(); else m.out.set(m.center.x, 0, m.center.z).normalize();
       m.bodyOff = m.body.map((b) => b.color.clone());
@@ -401,6 +413,7 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
     renderer.setSize(w, h, false);
     renderer.getDrawingBufferSize(uCanvas.value);
     if (!closeView) fit();
+    markDirty();
     render();
   }
 
@@ -410,7 +423,7 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
 
   /** snap: store.snapshot(). guide: 화살표로 보일 방향(0~7) 또는 null */
   function applySnapshot(snap, now, guide = null) {
-    guideDir = guide;
+    if (guideDir !== guide) { guideDir = guide; markDirty(); }
     let active = 0;
     for (let i = 0; i < 8; i++) {
       const m = snap.motors[i];
@@ -419,13 +432,21 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
       const on = !gray && m.on;
       const glow = !gray && !on && m.afterglow;
       const lvl = m.level == null ? 1 : m.level; // 벨트가 보고한 듀티 비율(강함 1, 약함 그보다 작음)
-      t.weak = on && m.grade === 'weak';
-      t.glowWeak = glow && (m.glowLevel == null ? 1 : m.glowLevel) < 0.98;
-      t.k = on ? 1 : glow ? Math.min(1, (m.afterglowLeft || 0) / AFTERGLOW_MS) : 0;
+      const weak = on && m.grade === 'weak';
+      const glowWeak = glow && (m.glowLevel == null ? 1 : m.glowLevel) < 0.98;
+      const k = on ? 1 : glow ? Math.min(1, (m.afterglowLeft || 0) / AFTERGLOW_MS) : 0;
+      const pending = !gray && m.pending ? m.pendingState : null;
+      const mismatch = !gray && m.mismatch;
+      if (t.k !== k || t.gray !== gray || t.weak !== weak || t.glowWeak !== glowWeak || t.lvl !== lvl || t.pending !== pending || t.mismatch !== mismatch) {
+        markDirty();
+      }
+      t.weak = weak;
+      t.glowWeak = glowWeak;
+      t.k = k;
       t.lvl = lvl;
       t.gray = gray;
-      t.pending = !gray && m.pending ? m.pendingState : null;
-      t.mismatch = !gray && m.mismatch;
+      t.pending = pending;
+      t.mismatch = mismatch;
       t.chip = on ? (t.weak ? '약함' : '진동 중') : glow ? '잔광' : t.mismatch ? '불일치' : t.pending === 'timeout' ? '무응답' : t.pending ? '명령 대기' : '';
       t.kind = on || glow ? 'on' : t.chip ? 'warn' : '';
       if (t.chip && !t.weak) active++;
@@ -534,16 +555,20 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
     chips.forEach((el, k) => { if (!el.hidden) place(el, k, 0.05, 0.02, api.motorRect(k)); });
   }
 
-  function render(now = performance.now()) {
+  function render(now = performance.now(), force = false) {
     if (tween) {
       const u = Math.min(1, (now - tween.t0) / tween.dur);
       const e = 1 - Math.pow(1 - u, 3);
       setView(tween.from.yaw * (1 - e), tween.from.pitch + (DEFAULT_PITCH - tween.from.pitch) * e);
       if (u >= 1) tween = null;
+      dirty = true;
     }
+    if (!dirty && !force) return false;
+    dirty = false;
     updateVisuals(now);
     renderer.render(scene, camera);
     updateLabels();
+    return true;
   }
 
   /** 점검용: 여러 시점에서 카메라 -> 모터 중심 광선이 제어부·버클에 먼저 맞는지 본다 */
@@ -586,12 +611,11 @@ export function createBelt3d(canvas, labelLayer, { onLoad, onError, accent = 0x7
     /** 점검용: 켜진 모터 몸체의 화면 범위(캔버스 픽셀) */
     motorRect(k) {
       const m = motors[k];
-      if (!m.ready) return null;
-      const b = new THREE.Box3().setFromObject(m.node);
+      if (!m.ready || !m.boxCorners) return null;
       const w = canvas.clientWidth, h = canvas.clientHeight;
       let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-      for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
-        const [px, py] = toScreen(new THREE.Vector3(x, y, z), w, h);
+      for (const c of m.boxCorners) {
+        const [px, py] = toScreen(c, w, h);
         x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
       }
       return { x0, x1, y0, y1 };
