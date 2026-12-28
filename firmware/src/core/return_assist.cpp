@@ -28,6 +28,7 @@ void ReturnAssist::begin(const PathGraph& g, const uint8_t* route, int len, uint
   k_ = 1;
   sector_ = 255;
   stillMs_ = 0;
+  scale_ = 1.0f;
   lastMs_ = now;
   startLeg();
 }
@@ -45,6 +46,8 @@ float ReturnAssist::across(float x, float y) const {
 void ReturnAssist::startLeg() {
   if (k_ < n_) legDir_ = planarBearing(key_[k_].x - key_[k_ - 1].x, key_[k_].y - key_[k_ - 1].y);
   forward_ = 0;
+  legWalked_ = 0;
+  coastedLeg_ = false;
   probing_ = searching_ = false;
   quietMs_ = 0;
 }
@@ -77,6 +80,12 @@ bool ReturnAssist::pass(float x, float y) {
 ReturnAssist::Event ReturnAssist::onStep(float m, float heading, float& x, float& y) {
   quietMs_ = stillMs_ = 0;
   if (k_ >= n_) return Event::ARRIVED;
+  if (scale_ != 1.0f) {
+    float adj = (scale_ - 1.0f) * m;
+    x += adj * sinf(heading * DEG2RAD);
+    y += adj * cosf(heading * DEG2RAD);
+    m *= scale_;
+  }
   Event e = Event::NONE;
   float r = legDir_ * DEG2RAD;
   if (probing_) {
@@ -85,10 +94,18 @@ ReturnAssist::Event ReturnAssist::onStep(float m, float heading, float& x, float
     if (probeLeft_ <= 0) { probing_ = false; forward_ = 0; }
   } else if (fabsf(wrap180(heading - legDir_)) <= 35) {
     forward_ += m;
+    legWalked_ += m;
     if (searching_ && forward_ >= cfg::ASSIST_FREE_M) {  // 옆으로 옮긴 자리에서 앞이 열렸다
       searching_ = false;
       e = Event::FOUND;
       if (earlyTurn_) {  // 앞 구간의 모퉁이가 생각보다 멀었다: 이 구간을 막 시작한 자리로 맞춘다
+        if (!coastedLeg_ && k_ >= 2 && fabsf(net_) >= 0.5f) {
+          float prevLen = dist2d(key_[k_ - 2].x, key_[k_ - 2].y, key_[k_ - 1].x, key_[k_ - 1].y);
+          if (prevLen >= 5.0f) {
+            float obs = prevLen / (prevLen + fabsf(net_));
+            scale_ = fmaxf(0.78f, fminf(1.15f, scale_ * (0.15f + 0.85f * obs)));
+          }
+        }
         x = key_[k_ - 1].x + forward_ * sinf(r);
         y = key_[k_ - 1].y + forward_ * cosf(r);
       }
@@ -115,6 +132,11 @@ ReturnAssist::Event ReturnAssist::stalled(float& x, float& y) {
     const float near = cfg::ASSIST_NEAR_M + cfg::ASSIST_NEAR_RATIO * legLen();
     if (last && dist2d(x, y, key_[k_].x, key_[k_].y) <= cfg::ASSIST_END_STOP_M) { k_ = n_; return Event::ARRIVED; }
     if (!last && left <= near) {  // 구간 끝 근처에서 막힘 = 모퉁이 벽에 닿음
+      float L = legLen();
+      if (!coastedLeg_ && L >= 6.0f && legWalked_ >= 4.0f && left >= 0.6f && left < 0.35f * L) {
+        float obs = L / (L - left);
+        scale_ = fmaxf(0.78f, fminf(1.15f, scale_ * (0.5f + 0.5f * obs)));
+      }
       x = key_[k_].x;
       y = key_[k_].y;
       k_++;
@@ -159,7 +181,7 @@ ReturnAssist::Event ReturnAssist::update(float heading, float& x, float& y, uint
     k_ = n_;
     return Event::ARRIVED;
   }
-  if (coasting) quietMs_ = 0;
+  if (coasting) { quietMs_ = 0; coastedLeg_ = true; }
   else if (facing_) quietMs_ += now - lastMs_;  // 가리킨 쪽을 대체로 보고 있을 때만 센다. 벽 앞에서 방향이 흔들려도 0으로 돌리지 않는다
   lastMs_ = now;
   if (quietMs_ >= cfg::ASSIST_STALL_MS) {

@@ -49,6 +49,9 @@ class ReturnAssist {
   int   n_ = 0, k_ = 1;           // k_: 지금 향하는 꺾임점
   float legDir_ = 0;
   float forward_ = 0;             // 이 구간에서 막히지 않고 앞으로 걸은 거리
+  float legWalked_ = 0;           // 현재 구간에서 정방향으로 누적한 추정 거리
+  float scale_ = 1.0f;            // 구간 끝(모퉁이) 실측 대조로 학습한 복귀 보폭 보정 배율
+  bool  coastedLeg_ = false;      // 현재 구간에서 통신 끊김(추측 항법)이 있었는지
   bool  probing_ = false, searching_ = false, earlyTurn_ = false;
   int   side_ = 1, flips_ = 0;
   float probeLeft_ = 0, net_ = 0; // net_: 찾기 시작한 자리에서 옆으로 옮긴 거리(오른쪽 +)
